@@ -8,7 +8,7 @@ const stationDescription = {
 export const translations = {
   es: {
     meta: {
-      title: "Cocoteo FM | La radio oficial de GTA VI",
+      title: "CocoteoFm",
       description: stationDescription.es,
     },
     nav: {
@@ -111,7 +111,7 @@ export const translations = {
   },
   en: {
     meta: {
-      title: "Cocoteo FM | The Official GTA VI Radio Station",
+      title: "CocoteoFm",
       description: stationDescription.en,
     },
     nav: {

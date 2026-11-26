@@ -1,10 +1,10 @@
 import {
-  database,
   json,
   sameOrigin,
   visitorId,
   uidPattern,
 } from "@/lib/radio-server";
+import { radioBatch } from "#radio-runtime";
 export async function POST(request: Request) {
   const visitor = visitorId(request);
   if (!sameOrigin(request) || !visitor)
@@ -36,21 +36,15 @@ export async function POST(request: Request) {
     (kind === "request" && !artist)
   )
     return json({ error: "Revisa los campos antes de enviar." }, 400);
-  const now = Date.now(),
-    db = database();
-  const result = await db
-    .prepare(
+  const now = Date.now();
+  const [, matching] = await radioBatch([
+    [
       "INSERT INTO messages (nonce, visitor, alias, kind, body, artist, sent) SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM messages WHERE visitor=? AND sent>?) ON CONFLICT(nonce) DO NOTHING",
-    )
-    .bind(nonce, visitor, alias, kind, body, artist, now, visitor, now - 1500)
-    .run();
-  if (
-    !result.meta.changes &&
-    !(await db
-      .prepare("SELECT id FROM messages WHERE nonce=? AND visitor=?")
-      .bind(nonce, visitor)
-      .first())
-  )
+      [nonce, visitor, alias, kind, body, artist, now, visitor, now - 1500],
+    ],
+    ["SELECT id FROM messages WHERE nonce=? AND visitor=?", [nonce, visitor]],
+  ], "write");
+  if (!matching.length)
     return json({ error: "Espera un momento para volver a enviar" }, 429);
   return json({ ok: true }, 201);
 }

@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { stationConfig } from "#radio-runtime";
 import { json } from "@/lib/radio-server";
 export const dynamic = "force-dynamic";
 function publicUrl(value: unknown) {
@@ -11,15 +11,11 @@ function publicUrl(value: unknown) {
   }
 }
 export async function GET() {
-  const config = env as Cloudflare.Env & {
-    RADIO_STREAM_URL?: string;
-    RADIO_NOW_PLAYING_URL?: string;
-  };
-  const stream = publicUrl(config.RADIO_STREAM_URL);
+  const stream = publicUrl(stationConfig.RADIO_STREAM_URL);
   let title = "",
     artist = "",
     artwork = "";
-  const url = publicUrl(config.RADIO_NOW_PLAYING_URL);
+  const url = publicUrl(stationConfig.RADIO_NOW_PLAYING_URL);
   if (stream && url) {
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(3500) });
