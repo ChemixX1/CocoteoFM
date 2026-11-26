@@ -176,7 +176,7 @@ export default function Home() {
                     </svg>
                     {t.hero.location}
                   </div>
-                  <Player onPlaying={setPlaying} lang={lang} />
+                  <Player onPlaying={setPlaying} lang={lang} liveLikes={channel.room?.likes} />
                 </div>
                 <Chat channel={channel} lang={lang} />
                 <p className="station-description">

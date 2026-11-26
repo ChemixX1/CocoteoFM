@@ -16,13 +16,14 @@ export type Room = {
   requests: Message[];
   connected: number;
   listeners: number;
+  likes?: number;
 };
 
 export function useRoom(listening: boolean) {
   const [serverRoom, setServerRoom] = useState<Room>({
     messages: [],
     requests: [],
-    connected: 1,
+    connected: 0,
     listeners: listening ? 1 : 0,
   });
   const [optimisticMessages, setOptimisticMessages] = useState<Message[]>([]);
@@ -66,6 +67,7 @@ export function useRoom(listening: boolean) {
         requests: Array.isArray(next.requests) ? next.requests : [],
         connected: Math.max(1, Number(next.connected) || 1),
         listeners: Number(next.listeners) || 0,
+        likes: typeof next.likes === "number" ? next.likes : undefined,
       });
       setOptimisticMessages((prev) => {
         if (!prev.length) return prev;

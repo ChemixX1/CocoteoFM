@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AudioLines,
   Pause,
@@ -11,6 +11,33 @@ import {
 } from "lucide-react";
 import PulseHeart from "@/components/PulseHeart";
 import { type Lang, translations } from "@/lib/i18n";
+
+type TrackKind = "music" | "locucion";
+
+type NextTrackInfo = {
+  trackId: string;
+  kind: TrackKind;
+  title: string;
+  artist: string;
+  artwork: string;
+  stream: string;
+  durationSec: number;
+};
+
+type StationState = {
+  mode: "stream" | "playlist" | "sample";
+  stream: string;
+  trackId?: string;
+  kind?: TrackKind;
+  title: string;
+  artist: string;
+  artwork: string;
+  durationSec?: number;
+  offsetSec?: number;
+  remainingSec?: number;
+  endsAtMs?: number;
+  next?: NextTrackInfo | null;
+};
 
 function idleBarLevel(ratio: number): number {
   if (ratio < 0.06 || ratio > 0.94) return 0;
@@ -26,12 +53,15 @@ function idleBarLevel(ratio: number): number {
 export default function Player({
   onPlaying,
   lang,
+  liveLikes,
 }: {
   onPlaying: (v: boolean) => void;
   lang: Lang;
+  liveLikes?: number;
 }) {
   const t = translations[lang].player;
-  const [station, setStation] = useState({
+  const [station, setStation] = useState<StationState>({
+    mode: "sample",
     stream: "",
     artist: "",
     title: "",
@@ -39,42 +69,211 @@ export default function Player({
   });
   const [sampleSelected, setSampleSelected] = useState(false);
   const sample = sampleSelected || !station.stream;
+  const isPlaylist = !sample && station.mode === "playlist";
   const [playing, setPlaying] = useState(false),
     [waiting, setWaiting] = useState(false),
     [liked, setLiked] = useState(false),
-    [likeCount, setLikeCount] = useState(1204),
-    [errorKey, setErrorKey] = useState<"" | "connect" | "sample" | "streamLost">("");
+    [likeCount, setLikeCount] = useState(1200),
+    [errorKey, setErrorKey] = useState<
+      "" | "connect" | "sample" | "streamLost"
+    >("");
   const likeTouched = useRef(false);
+  const likeSyncLockUntil = useRef(0);
+  const likeRequestSeq = useRef(0);
   const [volume, setVolume] = useState(75),
     [muted, setMuted] = useState(false);
   const audio = useRef<HTMLAudioElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
     rotor = useRef<HTMLDivElement>(null),
     playingRef = useRef(false),
+    stationRef = useRef<StationState>(station),
+    stationFetchedAt = useRef<number>(0),
+    pendingSeekSec = useRef<number | null>(null),
+    consecutiveTrackErrors = useRef<number>(0),
     smoothed = useRef<Float32Array>(new Float32Array(256));
   const context = useRef<AudioContext | null>(null),
     analyser = useRef<AnalyserNode | null>(null);
 
   useEffect(() => {
-    let active = true;
-    async function refresh() {
-      try {
-        const r = await fetch("/api/station", { cache: "no-store" });
-        if (r.ok) {
-          const info = (await r.json()) as typeof station;
-          if (active) setStation(info);
+    stationRef.current = station;
+  }, [station]);
+
+  const fetchStation = useCallback(async (): Promise<StationState | null> => {
+    try {
+      const r = await fetch("/api/station", { cache: "no-store" });
+      if (!r.ok) return null;
+      const raw = (await r.json()) as Partial<StationState>;
+      const stream = typeof raw.stream === "string" ? raw.stream : "";
+      const mode: StationState["mode"] =
+        raw.mode === "playlist" || raw.mode === "stream" || raw.mode === "sample"
+          ? raw.mode
+          : stream
+            ? "stream"
+            : "sample";
+      const normalized: StationState = {
+        mode,
+        stream,
+        trackId: raw.trackId,
+        kind: raw.kind === "locucion" ? "locucion" : "music",
+        title: typeof raw.title === "string" ? raw.title : "",
+        artist: typeof raw.artist === "string" ? raw.artist : "",
+        artwork: typeof raw.artwork === "string" ? raw.artwork : "",
+        durationSec:
+          typeof raw.durationSec === "number" ? raw.durationSec : undefined,
+        offsetSec: typeof raw.offsetSec === "number" ? raw.offsetSec : undefined,
+        remainingSec:
+          typeof raw.remainingSec === "number" ? raw.remainingSec : undefined,
+        endsAtMs: typeof raw.endsAtMs === "number" ? raw.endsAtMs : undefined,
+        next: raw.next ?? null,
+      };
+      stationFetchedAt.current = Date.now();
+      return normalized;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const ensureAudioContext = useCallback(() => {
+    const el = audio.current;
+    if (!el) return;
+    if (!context.current && window.AudioContext) {
+      const ac = new AudioContext();
+      context.current = ac;
+      const meter = ac.createAnalyser();
+      meter.fftSize = 512;
+      meter.smoothingTimeConstant = 0.72;
+      ac.createMediaElementSource(el).connect(meter);
+      meter.connect(ac.destination);
+      analyser.current = meter;
+    }
+  }, []);
+
+  const playUrlAtOffset = useCallback(
+    async (src: string, seekSec: number | null) => {
+      const el = audio.current;
+      if (!el) return;
+      ensureAudioContext();
+      await context.current?.resume();
+
+      const sameSrc = el.getAttribute("src") === src;
+      if (!sameSrc || el.error) {
+        pendingSeekSec.current = seekSec;
+        el.src = src;
+        el.load();
+      } else if (seekSec !== null) {
+        if (el.readyState >= 1 && Number.isFinite(el.duration) && el.duration > 1) {
+          pendingSeekSec.current = null;
+          el.currentTime = Math.min(
+            Math.max(0, seekSec),
+            Math.max(0, el.duration - 0.5),
+          );
+        } else {
+          pendingSeekSec.current = seekSec;
         }
+      }
+      await el.play();
+    },
+    [ensureAudioContext],
+  );
+
+  const syncAndPlayLive = useCallback(async () => {
+    setErrorKey("");
+    setWaiting(true);
+    try {
+      const fresh = await fetchStation();
+      if (!fresh || !fresh.stream) {
+        setSampleSelected(true);
+        await playUrlAtOffset("/audio/atardecer.wav", null);
+        return;
+      }
+      setStation(fresh);
+      setSampleSelected(false);
+      const seek = fresh.mode === "playlist" ? (fresh.offsetSec ?? 0) : null;
+      await playUrlAtOffset(fresh.stream, seek);
+    } catch {
+      setErrorKey("connect");
+      setWaiting(false);
+    }
+  }, [fetchStation, playUrlAtOffset]);
+
+  const advancePlaylistTrack = useCallback(async () => {
+    const current = stationRef.current;
+    setErrorKey("");
+    setWaiting(true);
+
+    const immediateNext = current.next;
+    if (immediateNext?.stream) {
+      const nextState: StationState = {
+        mode: "playlist",
+        stream: immediateNext.stream,
+        trackId: immediateNext.trackId,
+        kind: immediateNext.kind,
+        title: immediateNext.title,
+        artist: immediateNext.artist,
+        artwork: immediateNext.artwork,
+        durationSec: immediateNext.durationSec,
+        offsetSec: 0,
+        remainingSec: immediateNext.durationSec,
+        endsAtMs: Date.now() + immediateNext.durationSec * 1000,
+        next: null,
+      };
+      setStation(nextState);
+      stationFetchedAt.current = Date.now();
+      try {
+        await playUrlAtOffset(immediateNext.stream, 0);
+        // Refresh in background to populate the following `next` track without interrupting playback
+        void fetchStation().then((fresh) => {
+          if (!fresh || fresh.mode !== "playlist") return;
+          setStation((prev) =>
+            prev.trackId === fresh.trackId
+              ? { ...prev, next: fresh.next ?? prev.next }
+              : prev,
+          );
+        });
+        return;
       } catch {
-        /* Retry on the next refresh. */
+        // Fall through to full server resync
       }
     }
+
+    await syncAndPlayLive();
+  }, [fetchStation, playUrlAtOffset, syncAndPlayLive]);
+
+  useEffect(() => {
+    let active = true;
+    async function refresh() {
+      const info = await fetchStation();
+      if (!active || !info) return;
+      setStation((prev) => {
+        // While playing a playlist track, never interrupt audio mid-song; only refresh upcoming track metadata
+        if (
+          playingRef.current &&
+          prev.mode === "playlist" &&
+          info.mode === "playlist" &&
+          prev.stream
+        ) {
+          if (prev.trackId === info.trackId) {
+            return { ...prev, next: info.next ?? prev.next };
+          }
+          return prev;
+        }
+        return info;
+      });
+    }
     void refresh();
-    const timer = setInterval(refresh, 20000);
+    const timer = setInterval(refresh, 15000);
     fetch("/api/station/like", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { count?: number; liked?: boolean } | null) => {
+      .then((r) =>
+        r.ok
+          ? (r.json() as Promise<{ count?: number; liked?: boolean } | null>)
+          : null,
+      )
+      .then((data) => {
         if (!active || !data || likeTouched.current) return;
-        if (typeof data.liked === "boolean") setLiked(data.liked);
+        if (typeof data.liked === "boolean") {
+          setLiked(data.liked);
+          localStorage.setItem("cocoteo.liked", data.liked ? "1" : "0");
+        }
         if (typeof data.count === "number") setLikeCount(data.count);
       })
       .catch(() => {});
@@ -94,15 +293,25 @@ export default function Player({
       clearInterval(timer);
       void context.current?.close();
     };
-  }, []);
+  }, [fetchStation]);
+
+  useEffect(() => {
+    if (typeof liveLikes !== "number") return;
+    const id = requestAnimationFrame(() => {
+      if (Date.now() >= likeSyncLockUntil.current) {
+        setLikeCount(liveLikes);
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [liveLikes]);
 
   useEffect(() => {
     if (audio.current) {
       audio.current.volume = volume / 100;
       audio.current.muted = muted;
-      audio.current.loop = true;
+      audio.current.loop = sample;
     }
-  }, [volume, muted]);
+  }, [volume, muted, sample]);
 
   useEffect(() => {
     playingRef.current = playing;
@@ -256,18 +465,35 @@ export default function Player({
     setErrorKey("");
     setWaiting(true);
     try {
-      if (!context.current && window.AudioContext) {
-        const ac = new AudioContext();
-        context.current = ac;
-        const meter = ac.createAnalyser();
-        meter.fftSize = 512;
-        meter.smoothingTimeConstant = 0.72;
-        ac.createMediaElementSource(el).connect(meter);
-        meter.connect(ac.destination);
-        analyser.current = meter;
-      }
+      ensureAudioContext();
       await context.current?.resume();
-      if (!sample || el.error) el.load();
+
+      if (sample) {
+        await playUrlAtOffset("/audio/atardecer.wav", null);
+        return;
+      }
+
+      if (station.mode === "playlist") {
+        const elapsedSinceFetch =
+          stationFetchedAt.current > 0
+            ? (Date.now() - stationFetchedAt.current) / 1000
+            : 999;
+        const estimatedOffset = (station.offsetSec ?? 0) + elapsedSinceFetch;
+        const dur = station.durationSec ?? 0;
+        if (
+          station.stream &&
+          elapsedSinceFetch < 15 &&
+          dur > 2 &&
+          estimatedOffset < dur - 2
+        ) {
+          await playUrlAtOffset(station.stream, estimatedOffset);
+          return;
+        }
+        await syncAndPlayLive();
+        return;
+      }
+
+      if (el.error || !el.getAttribute("src")) el.load();
       await el.play();
     } catch {
       setErrorKey("connect");
@@ -292,6 +518,13 @@ export default function Player({
           : "";
 
   const showTrackLabel = waiting || !sample;
+  const trackBadgeText = waiting
+    ? t.loading
+    : !sample && station.kind === "locucion"
+      ? t.locucion
+      : playing
+        ? t.live
+        : t.station;
 
   return (
     <section
@@ -306,7 +539,7 @@ export default function Player({
           aria-hidden={!showTrackLabel || undefined}
         >
           <AudioLines size={13} />
-          {waiting ? t.loading : playing ? t.live : t.station}
+          {trackBadgeText}
         </span>
         <h2>{sample ? t.sampleTitle : station.title || t.defaultTitle}</h2>
         <p>{sample ? t.sampleArtist : station.artist || t.defaultArtist}</p>
@@ -360,10 +593,15 @@ export default function Player({
             }
             onClick={() => {
               if (station.stream) {
+                const wasPlaying = Boolean(audio.current && !audio.current.paused);
                 audio.current?.pause();
                 setErrorKey("");
                 setWaiting(false);
-                setSampleSelected(!sample);
+                const nextSample = !sample;
+                setSampleSelected(nextSample);
+                if (!nextSample && wasPlaying) {
+                  void syncAndPlayLive();
+                }
               } else if (audio.current) {
                 audio.current.currentTime = 0;
               }
@@ -379,7 +617,12 @@ export default function Player({
             aria-label={t.previousRestart}
             title={t.previousRestart}
             onClick={() => {
-              if (audio.current) audio.current.currentTime = 0;
+              if (!audio.current) return;
+              if (isPlaylist && playingRef.current) {
+                void syncAndPlayLive();
+              } else {
+                audio.current.currentTime = 0;
+              }
             }}
           >
             <SkipBack size={28} fill="currentColor" />
@@ -411,6 +654,8 @@ export default function Player({
               if (!el) return;
               if (sample && Number.isFinite(el.duration) && el.duration > 0) {
                 el.currentTime = (el.currentTime + 12) % el.duration;
+              } else if (isPlaylist) {
+                void syncAndPlayLive();
               } else if (!el.paused) {
                 el.load();
                 void el.play().catch(() => {});
@@ -426,6 +671,8 @@ export default function Player({
             count={likeCount}
             onChange={(nextLiked, nextCount) => {
               likeTouched.current = true;
+              likeSyncLockUntil.current = Date.now() + 3000;
+              const seq = ++likeRequestSeq.current;
               setLiked(nextLiked);
               setLikeCount(nextCount);
               localStorage.setItem("cocoteo.liked", nextLiked ? "1" : "0");
@@ -434,11 +681,22 @@ export default function Player({
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ liked: nextLiked }),
               })
-                .then((r) => (r.ok ? r.json() : null))
-                .then((data: { count?: number; liked?: boolean } | null) => {
-                  if (!data) return;
-                  if (typeof data.liked === "boolean") setLiked(data.liked);
+                .then((r) =>
+                  r.ok
+                    ? (r.json() as Promise<{
+                        count?: number;
+                        liked?: boolean;
+                      } | null>)
+                    : null,
+                )
+                .then((data) => {
+                  if (!data || seq !== likeRequestSeq.current) return;
+                  if (typeof data.liked === "boolean") {
+                    setLiked(data.liked);
+                    localStorage.setItem("cocoteo.liked", data.liked ? "1" : "0");
+                  }
                   if (typeof data.count === "number") setLikeCount(data.count);
+                  likeSyncLockUntil.current = Date.now() + 1500;
                 })
                 .catch(() => {});
             }}
@@ -502,7 +760,22 @@ export default function Player({
         src={sample ? "/audio/atardecer.wav" : station.stream}
         preload="none"
         crossOrigin="anonymous"
+        onLoadedMetadata={() => {
+          const el = audio.current;
+          if (!el || pendingSeekSec.current === null) return;
+          const target = pendingSeekSec.current;
+          pendingSeekSec.current = null;
+          if (Number.isFinite(el.duration) && el.duration > 1) {
+            el.currentTime = Math.min(
+              Math.max(0, target),
+              Math.max(0, el.duration - 0.5),
+            );
+          } else if (target > 0) {
+            el.currentTime = target;
+          }
+        }}
         onPlaying={() => {
+          consecutiveTrackErrors.current = 0;
           setPlaying(true);
           setWaiting(false);
           setErrorKey("");
@@ -516,10 +789,19 @@ export default function Player({
           setWaiting(false);
         }}
         onEnded={() => {
+          if (isPlaylist) {
+            void advancePlaylistTrack();
+            return;
+          }
           setPlaying(false);
           setWaiting(false);
         }}
         onError={() => {
+          if (isPlaylist && consecutiveTrackErrors.current < 2) {
+            consecutiveTrackErrors.current += 1;
+            void advancePlaylistTrack();
+            return;
+          }
           setPlaying(false);
           setWaiting(false);
           setErrorKey(sample ? "sample" : "streamLost");

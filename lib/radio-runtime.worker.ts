@@ -7,6 +7,7 @@ export const stationConfig = env as Cloudflare.Env & {
   PAYPAL_BUSINESS?: string;
   PAYPAL_SANDBOX?: string;
   PAYMENT_REVIEW_PASSWORD?: string;
+  CABINA_PASSWORD?: string;
   SUPABASE_URL?: string;
   NEXT_PUBLIC_SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;

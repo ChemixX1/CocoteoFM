@@ -82,3 +82,49 @@ export const stationLikes = sqliteTable(
   },
   (table) => [index("station_likes_liked_idx").on(table.liked)],
 );
+
+export const stationCounters = sqliteTable("station_counters", {
+  station: text("station").primaryKey().default("cocoteo-fm"),
+  likesBase: integer("likes_base").notNull().default(1200),
+  likesReal: integer("likes_real").notNull().default(0),
+  likesCount: integer("likes_count").notNull().default(1200),
+  onlineBase: integer("online_base").notNull().default(342),
+  onlineMin: integer("online_min").notNull().default(300),
+  onlineMax: integer("online_max").notNull().default(450),
+  onlineReal: integer("online_real").notNull().default(0),
+  onlineCount: integer("online_count").notNull().default(342),
+  onlineUpdatedAt: integer("online_updated_at").notNull().default(0),
+  updatedAt: integer("updated_at").notNull().default(0),
+});
+
+export const stationTracks = sqliteTable(
+  "station_tracks",
+  {
+    id: text("id").primaryKey(),
+    title: text("title").notNull(),
+    artist: text("artist").notNull().default(""),
+    kind: text("kind").notNull().default("music"),
+    audioUrl: text("audio_url").notNull(),
+    storagePath: text("storage_path").notNull().default(""),
+    artworkUrl: text("artwork_url").notNull().default(""),
+    durationSec: integer("duration_sec").notNull(),
+    position: integer("position").notNull().default(0),
+    active: integer("active").notNull().default(1),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("station_tracks_active_kind_pos_idx").on(
+      table.active,
+      table.kind,
+      table.position,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const stationSchedule = sqliteTable("station_schedule", {
+  station: text("station").primaryKey().default("cocoteo-fm"),
+  locucionEvery: integer("locucion_every").notNull().default(3),
+  epochMs: integer("epoch_ms").notNull().default(1795700000000),
+  updatedAt: integer("updated_at").notNull().default(0),
+});

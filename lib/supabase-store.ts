@@ -2,6 +2,11 @@ import { Buffer } from "node:buffer";
 import { radioBatch, stationConfig } from "#radio-runtime";
 import type { RadioStatement } from "./radio-runtime";
 import type { Payment, PaymentMethod, PaymentStatus } from "./payment";
+import type {
+  StationSchedule,
+  StationTrack,
+  TrackKind,
+} from "./radio-schedule";
 
 export const MAX_MESSAGES = 50;
 
@@ -83,6 +88,17 @@ async function sbRest<T = unknown>(
   return (text ? JSON.parse(text) : []) as T;
 }
 
+async function sbRpc<T = unknown>(
+  creds: SupabaseCredentials,
+  fnName: string,
+  args: Record<string, unknown> = {},
+): Promise<T> {
+  return sbRest<T>(creds, `rpc/${fnName}`, {
+    method: "POST",
+    body: JSON.stringify(args),
+  });
+}
+
 let bucketChecked = false;
 async function sbUploadReceipt(
   creds: SupabaseCredentials,
@@ -156,6 +172,54 @@ async function ensureLocalSqlSchema() {
             liked INTEGER DEFAULT 1 NOT NULL,
             updated_at INTEGER NOT NULL
           )`,
+        ],
+        [
+          `CREATE TABLE IF NOT EXISTS station_counters (
+            station TEXT PRIMARY KEY NOT NULL,
+            likes_base INTEGER DEFAULT 1200 NOT NULL,
+            likes_real INTEGER DEFAULT 0 NOT NULL,
+            likes_count INTEGER DEFAULT 1200 NOT NULL,
+            online_base INTEGER DEFAULT 342 NOT NULL,
+            online_min INTEGER DEFAULT 300 NOT NULL,
+            online_max INTEGER DEFAULT 450 NOT NULL,
+            online_real INTEGER DEFAULT 0 NOT NULL,
+            online_count INTEGER DEFAULT 342 NOT NULL,
+            online_updated_at INTEGER DEFAULT 0 NOT NULL,
+            updated_at INTEGER DEFAULT 0 NOT NULL
+          )`,
+        ],
+        [
+          `INSERT OR IGNORE INTO station_counters (
+            station, likes_base, likes_real, likes_count,
+            online_base, online_min, online_max, online_real, online_count, online_updated_at, updated_at
+          ) VALUES ('cocoteo-fm', 1200, 0, 1200, 342, 300, 450, 0, 342, 0, 0)`,
+        ],
+        [
+          `CREATE TABLE IF NOT EXISTS station_tracks (
+            id TEXT PRIMARY KEY NOT NULL,
+            title TEXT NOT NULL,
+            artist TEXT DEFAULT '' NOT NULL,
+            kind TEXT DEFAULT 'music' NOT NULL,
+            audio_url TEXT NOT NULL,
+            storage_path TEXT DEFAULT '' NOT NULL,
+            artwork_url TEXT DEFAULT '' NOT NULL,
+            duration_sec INTEGER NOT NULL,
+            position INTEGER DEFAULT 0 NOT NULL,
+            active INTEGER DEFAULT 1 NOT NULL,
+            created_at INTEGER NOT NULL
+          )`,
+        ],
+        [
+          `CREATE TABLE IF NOT EXISTS station_schedule (
+            station TEXT PRIMARY KEY NOT NULL,
+            locucion_every INTEGER DEFAULT 3 NOT NULL,
+            epoch_ms INTEGER DEFAULT 1795700000000 NOT NULL,
+            updated_at INTEGER DEFAULT 0 NOT NULL
+          )`,
+        ],
+        [
+          `INSERT OR IGNORE INTO station_schedule (station, locucion_every, epoch_ms, updated_at)
+           VALUES ('cocoteo-fm', 3, 1795700000000, 0)`,
         ],
       ],
       "write",
@@ -287,7 +351,7 @@ export async function storeSnapshot() {
 
   if (creds) {
     try {
-      const [chat, requests, activePresence] = await Promise.all([
+      const [chat, requests, statsRows] = await Promise.all([
         sbRest<StoredMessage[]>(
           creds,
           `messages?kind=eq.chat&select=id,nonce,alias,kind,body,artist,sent&order=id.desc&limit=${MAX_MESSAGES}`,
@@ -296,24 +360,26 @@ export async function storeSnapshot() {
           creds,
           `messages?kind=eq.request&select=id,nonce,alias,kind,body,artist,sent&order=id.desc&limit=${MAX_MESSAGES}`,
         ),
-        sbRest<{ visitor: string; listening: number }[]>(
-          creds,
-          `presence?seen=gt.${cutoff}&select=visitor,listening`,
-        ),
+        sbRpc<{
+          real_connected: number;
+          real_listeners: number;
+          online_base: number;
+          online_min: number;
+          online_max: number;
+          connected: number;
+          likes_count: number;
+        }[]>(creds, "get_station_live_stats", { cutoff_ms: cutoff }),
       ]);
-      const visitors = new Set<string>();
-      const listeningVisitors = new Set<string>();
-      for (const row of activePresence) {
-        visitors.add(row.visitor);
-        if (Number(row.listening) === 1) listeningVisitors.add(row.visitor);
-      }
+      const stats = statsRows[0];
       return {
         messages: chat.reverse(),
         requests: requests.reverse(),
-        connected: visitors.size,
-        listeners: listeningVisitors.size,
+        connected: Math.max(1, Number(stats?.connected ?? ONLINE_DEFAULT_BASE)),
+        listeners: Number(stats?.real_listeners ?? 0),
+        likes: Number(stats?.likes_count ?? BASE_STATION_LIKES),
       };
-    } catch {
+    } catch (err) {
+      console.error("[supabase-store] storeSnapshot error:", err);
       // Fallback to SQL database
     }
   }
@@ -321,7 +387,7 @@ export async function storeSnapshot() {
   await ensureLocalSqlSchema();
   const columns = "id, nonce, alias, kind, body, artist, sent";
   const recent = `SELECT ${columns} FROM messages WHERE kind=? ORDER BY id DESC LIMIT ${MAX_MESSAGES}`;
-  const [chat, requests, online] = await radioBatch(
+  const [chat, requests, online, counterRows] = await radioBatch(
     [
       [recent, ["chat"]],
       [recent, ["request"]],
@@ -329,14 +395,26 @@ export async function storeSnapshot() {
         "SELECT COUNT(DISTINCT visitor) AS connected, COUNT(DISTINCT CASE WHEN listening=1 THEN visitor END) AS listeners FROM presence WHERE seen > ?",
         [cutoff],
       ],
+      [
+        "SELECT online_base, online_min, online_max, likes_count FROM station_counters WHERE station='cocoteo-fm'",
+      ],
     ],
     "read",
   );
+  const realConnected = Number((online[0] as Record<string, unknown>)?.connected ?? 0);
+  const realListeners = Number((online[0] as Record<string, unknown>)?.listeners ?? 0);
+  const counter = counterRows[0] as Record<string, unknown> | undefined;
+  const onlineMin = Number(counter?.online_min ?? ONLINE_MIN);
+  const onlineMax = Number(counter?.online_max ?? ONLINE_MAX);
+  const upperBase = Math.max(onlineMin, onlineMax - 20);
+  const onlineBase = Math.min(upperBase, Math.max(onlineMin, Number(counter?.online_base ?? ONLINE_DEFAULT_BASE)));
+  const likesCount = Number(counter?.likes_count ?? BASE_STATION_LIKES);
   return {
     messages: (chat as unknown as StoredMessage[]).reverse(),
     requests: (requests as unknown as StoredMessage[]).reverse(),
-    connected: Number((online[0] as Record<string, unknown>)?.connected ?? 0),
-    listeners: Number((online[0] as Record<string, unknown>)?.listeners ?? 0),
+    connected: onlineBase + realConnected,
+    listeners: realListeners,
+    likes: likesCount,
   };
 }
 
@@ -386,7 +464,8 @@ export async function storePresence(params: {
         }),
       ]);
       return;
-    } catch {
+    } catch (err) {
+      console.error("[supabase-store] storePresence error:", err);
       // Fallback to SQL database
     }
   }
@@ -402,6 +481,7 @@ export async function storePresence(params: {
       ],
       "write",
     );
+    await syncLocalOnlineCounter(now);
     return;
   }
 
@@ -415,14 +495,17 @@ export async function storePresence(params: {
     ],
     "write",
   );
-  await storeUpsertUser({
-    visitor: params.visitor,
-    alias: params.alias,
-    character: params.character,
-    ip: params.ip,
-    userAgent: params.userAgent,
-    now,
-  });
+  await Promise.all([
+    syncLocalOnlineCounter(now),
+    storeUpsertUser({
+      visitor: params.visitor,
+      alias: params.alias,
+      character: params.character,
+      ip: params.ip,
+      userAgent: params.userAgent,
+      now,
+    }),
+  ]);
 }
 
 export async function storeChatMessage(params: {
@@ -1077,7 +1160,47 @@ export async function storeGetReceiptStream(
   return { mime, stream };
 }
 
-const BASE_STATION_LIKES = 1204;
+const BASE_STATION_LIKES = 1200;
+const ONLINE_MIN = 300;
+const ONLINE_MAX = 450;
+const ONLINE_DEFAULT_BASE = 342;
+
+async function syncLocalOnlineCounter(now: number) {
+  const cutoff = now - 45000;
+  const [onlineRows, counterRows] = await radioBatch(
+    [
+      ["SELECT COUNT(DISTINCT visitor) AS connected FROM presence WHERE seen > ?", [cutoff]],
+      ["SELECT online_base, online_min, online_max, online_real, online_updated_at FROM station_counters WHERE station='cocoteo-fm'"],
+    ],
+    "read",
+  );
+  const realConnected = Number((onlineRows[0] as Record<string, unknown>)?.connected ?? 0);
+  const row = counterRows[0] as Record<string, unknown> | undefined;
+  const onlineMin = Number(row?.online_min ?? ONLINE_MIN);
+  const onlineMax = Number(row?.online_max ?? ONLINE_MAX);
+  const upperBase = Math.max(onlineMin, onlineMax - 20);
+  const prevBase = Math.min(upperBase, Math.max(onlineMin, Number(row?.online_base ?? ONLINE_DEFAULT_BASE)));
+  const prevUpdatedAt = Number(row?.online_updated_at ?? 0);
+  const shouldStep = now - prevUpdatedAt >= 25000;
+  let nextBase = prevBase;
+  if (shouldStep) {
+    const mid = (onlineMin + upperBase) / 2;
+    const bias = prevBase > mid + 20 ? -0.35 : prevBase < mid - 20 ? 0.35 : 0;
+    const step = Math.round((Math.random() * 2 - 1) + bias);
+    nextBase = Math.min(upperBase, Math.max(onlineMin, prevBase + step));
+  }
+  await radioBatch(
+    [
+      [
+        `UPDATE station_counters
+         SET online_base = ?, online_real = ?, online_count = ?, online_updated_at = ?, updated_at = ?
+         WHERE station = 'cocoteo-fm'`,
+        [nextBase, realConnected, nextBase + realConnected, shouldStep ? now : prevUpdatedAt, now],
+      ],
+    ],
+    "write",
+  ).catch(() => null);
+}
 
 export async function storeGetStationLikes(
   visitor: string | null,
@@ -1085,10 +1208,10 @@ export async function storeGetStationLikes(
   const creds = getSupabaseCredentials();
   if (creds) {
     try {
-      const [allLiked, mine] = await Promise.all([
-        sbRest<{ visitor: string }[]>(
+      const [counterRows, mineRows] = await Promise.all([
+        sbRest<{ likes_count: number }[]>(
           creds,
-          "station_likes?liked=eq.true&select=visitor",
+          "station_counters?station=eq.cocoteo-fm&select=likes_count&limit=1",
         ),
         visitor
           ? sbRest<{ liked: boolean }[]>(
@@ -1097,23 +1220,28 @@ export async function storeGetStationLikes(
             )
           : Promise.resolve([]),
       ]);
+      const count = Number(counterRows[0]?.likes_count ?? BASE_STATION_LIKES);
       return {
-        count: BASE_STATION_LIKES + allLiked.length,
-        liked: Boolean(mine[0]?.liked),
+        count,
+        liked: Boolean(mineRows[0]?.liked),
       };
-    } catch {
+    } catch (err) {
+      console.error("[supabase-store] storeGetStationLikes error:", err);
       // Fallback to SQL
     }
   }
 
   await ensureLocalSqlSchema();
-  const [totalRows] = await radioBatch(
-    [["SELECT COUNT(*) AS cnt FROM station_likes WHERE liked=1"]],
+  const [totalRows, counterRows] = await radioBatch(
+    [
+      ["SELECT COUNT(*) AS cnt FROM station_likes WHERE liked=1"],
+      ["SELECT likes_base, likes_count FROM station_counters WHERE station='cocoteo-fm'"],
+    ],
     "read",
   );
-  const count =
-    BASE_STATION_LIKES +
-    Number((totalRows[0] as Record<string, unknown>)?.cnt ?? 0);
+  const realCount = Number((totalRows[0] as Record<string, unknown>)?.cnt ?? 0);
+  const likesBase = Number((counterRows[0] as Record<string, unknown>)?.likes_base ?? BASE_STATION_LIKES);
+  const count = likesBase + realCount;
   if (!visitor) return { count, liked: false };
   const [mineRows] = await radioBatch(
     [["SELECT liked FROM station_likes WHERE visitor=?", [visitor]]],
@@ -1145,7 +1273,8 @@ export async function storeSetStationLike(params: {
         }),
       });
       return storeGetStationLikes(params.visitor);
-    } catch {
+    } catch (err) {
+      console.error("[supabase-store] storeSetStationLike error:", err);
       // Fallback to SQL
     }
   }
@@ -1162,8 +1291,426 @@ export async function storeSetStationLike(params: {
            updated_at = excluded.updated_at`,
         [params.visitor, params.ip, params.liked ? 1 : 0, now],
       ],
+      [
+        `UPDATE station_counters
+         SET likes_real = (SELECT COUNT(*) FROM station_likes WHERE liked=1),
+             likes_count = likes_base + (SELECT COUNT(*) FROM station_likes WHERE liked=1),
+             updated_at = ?
+         WHERE station = 'cocoteo-fm'`,
+        [now],
+      ],
     ],
     "write",
   );
   return storeGetStationLikes(params.visitor);
+}
+
+const DEFAULT_SCHEDULE: StationSchedule = {
+  station: "cocoteo-fm",
+  locucion_every: 3,
+  epoch_ms: 1795700000000,
+  updated_at: 0,
+};
+
+function normalizeTrackRow(row: Record<string, unknown>): StationTrack {
+  return {
+    id: String(row.id),
+    title: String(row.title ?? ""),
+    artist: String(row.artist ?? ""),
+    kind: row.kind === "locucion" ? "locucion" : "music",
+    audio_url: String(row.audio_url ?? ""),
+    storage_path: String(row.storage_path ?? ""),
+    artwork_url: String(row.artwork_url ?? ""),
+    duration_sec: Math.max(1, Number(row.duration_sec) || 1),
+    position: Number(row.position) || 0,
+    active: row.active === true || row.active === 1 || row.active === "true",
+    created_at: Number(row.created_at) || 0,
+  };
+}
+
+export function storeGetAudioStorageConfig(): {
+  supabaseUrl: string;
+  bucket: string;
+  apiKey: string;
+} | null {
+  const creds = getSupabaseCredentials();
+  if (!creds) return null;
+  const runtimeEnv = (stationConfig || {}) as Record<string, string | undefined>;
+  const nodeEnv =
+    typeof process !== "undefined" && process.env
+      ? (process.env as Record<string, string | undefined>)
+      : {};
+  // Prefer public/anon key for direct browser uploads (never leak service_role key to browser)
+  const publicKey = (
+    runtimeEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    runtimeEnv.SUPABASE_ANON_KEY ||
+    runtimeEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY ||
+    nodeEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    nodeEnv.SUPABASE_ANON_KEY ||
+    nodeEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY ||
+    ""
+  ).trim();
+  if (!publicKey) return null;
+  return {
+    supabaseUrl: creds.url,
+    bucket: "station-audio",
+    apiKey: publicKey,
+  };
+}
+
+async function sbDeleteStationAudioObject(
+  creds: SupabaseCredentials,
+  storagePath: string,
+) {
+  const clean = storagePath.replace(/^\/+/, "");
+  if (!clean || clean.includes("..")) return;
+  const encoded = clean
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+  await fetch(`${creds.url}/storage/v1/object/station-audio/${encoded}`, {
+    method: "DELETE",
+    headers: {
+      apikey: creds.key,
+      Authorization: `Bearer ${creds.key}`,
+    },
+  }).catch(() => null);
+}
+
+export async function storeListStationTracks(options?: {
+  activeOnly?: boolean;
+}): Promise<StationTrack[]> {
+  const activeOnly = options?.activeOnly === true;
+  const creds = getSupabaseCredentials();
+  if (creds) {
+    try {
+      const filter = activeOnly ? "active=eq.true&" : "";
+      const rows = await sbRest<Record<string, unknown>[]>(
+        creds,
+        `station_tracks?${filter}select=id,title,artist,kind,audio_url,storage_path,artwork_url,duration_sec,position,active,created_at&order=position.asc,created_at.asc`,
+      );
+      return rows.map(normalizeTrackRow);
+    } catch (err) {
+      console.error("[supabase-store] storeListStationTracks error:", err);
+    }
+  }
+
+  await ensureLocalSqlSchema();
+  const sql = activeOnly
+    ? "SELECT id, title, artist, kind, audio_url, storage_path, artwork_url, duration_sec, position, active, created_at FROM station_tracks WHERE active=1 ORDER BY position ASC, created_at ASC"
+    : "SELECT id, title, artist, kind, audio_url, storage_path, artwork_url, duration_sec, position, active, created_at FROM station_tracks ORDER BY position ASC, created_at ASC";
+  const [rows] = await radioBatch([[sql]], "read");
+  return (rows as unknown as Record<string, unknown>[]).map(normalizeTrackRow);
+}
+
+export async function storeGetStationSchedule(): Promise<StationSchedule> {
+  const creds = getSupabaseCredentials();
+  if (creds) {
+    try {
+      const rows = await sbRest<Record<string, unknown>[]>(
+        creds,
+        "station_schedule?station=eq.cocoteo-fm&select=station,locucion_every,epoch_ms,updated_at&limit=1",
+      );
+      const row = rows[0];
+      if (!row) return { ...DEFAULT_SCHEDULE };
+      return {
+        station: String(row.station || "cocoteo-fm"),
+        locucion_every: Math.max(0, Number(row.locucion_every ?? 3)),
+        epoch_ms: Number(row.epoch_ms) || DEFAULT_SCHEDULE.epoch_ms,
+        updated_at: Number(row.updated_at) || 0,
+      };
+    } catch (err) {
+      console.error("[supabase-store] storeGetStationSchedule error:", err);
+    }
+  }
+
+  await ensureLocalSqlSchema();
+  const [rows] = await radioBatch(
+    [
+      [
+        "SELECT station, locucion_every, epoch_ms, updated_at FROM station_schedule WHERE station='cocoteo-fm'",
+      ],
+    ],
+    "read",
+  );
+  const row = rows[0] as Record<string, unknown> | undefined;
+  if (!row) return { ...DEFAULT_SCHEDULE };
+  return {
+    station: String(row.station || "cocoteo-fm"),
+    locucion_every: Math.max(0, Number(row.locucion_every ?? 3)),
+    epoch_ms: Number(row.epoch_ms) || DEFAULT_SCHEDULE.epoch_ms,
+    updated_at: Number(row.updated_at) || 0,
+  };
+}
+
+export async function storeUpdateStationSchedule(params: {
+  locucionEvery: number;
+  resetEpoch?: boolean;
+}): Promise<StationSchedule> {
+  const now = Date.now();
+  const every = Math.max(0, Math.min(50, Math.trunc(params.locucionEvery)));
+  const creds = getSupabaseCredentials();
+  if (creds) {
+    try {
+      const current = await storeGetStationSchedule();
+      const nextEpoch = params.resetEpoch ? now : current.epoch_ms || now;
+      await sbRest(creds, "station_schedule?on_conflict=station", {
+        method: "POST",
+        prefer: "resolution=merge-duplicates,return=minimal",
+        body: JSON.stringify({
+          station: "cocoteo-fm",
+          locucion_every: every,
+          epoch_ms: nextEpoch,
+          updated_at: now,
+        }),
+      });
+      return {
+        station: "cocoteo-fm",
+        locucion_every: every,
+        epoch_ms: nextEpoch,
+        updated_at: now,
+      };
+    } catch (err) {
+      console.error("[supabase-store] storeUpdateStationSchedule error:", err);
+    }
+  }
+
+  await ensureLocalSqlSchema();
+  const current = await storeGetStationSchedule();
+  const nextEpoch = params.resetEpoch ? now : current.epoch_ms || now;
+  await radioBatch(
+    [
+      [
+        `INSERT INTO station_schedule (station, locucion_every, epoch_ms, updated_at)
+         VALUES ('cocoteo-fm', ?, ?, ?)
+         ON CONFLICT(station) DO UPDATE SET
+           locucion_every = excluded.locucion_every,
+           epoch_ms = excluded.epoch_ms,
+           updated_at = excluded.updated_at`,
+        [every, nextEpoch, now],
+      ],
+    ],
+    "write",
+  );
+  return {
+    station: "cocoteo-fm",
+    locucion_every: every,
+    epoch_ms: nextEpoch,
+    updated_at: now,
+  };
+}
+
+export async function storeCreateStationTrack(params: {
+  id?: string;
+  title: string;
+  artist: string;
+  kind: TrackKind;
+  audioUrl: string;
+  storagePath?: string;
+  artworkUrl?: string;
+  durationSec: number;
+  position?: number;
+  active?: boolean;
+}): Promise<StationTrack> {
+  const now = Date.now();
+  const id = params.id || crypto.randomUUID();
+  const existing = await storeListStationTracks().catch(() => []);
+  const sameKind = existing.filter((t) => t.kind === params.kind);
+  const nextPos =
+    typeof params.position === "number"
+      ? params.position
+      : sameKind.reduce((max, t) => Math.max(max, t.position), -1) + 1;
+
+  const track: StationTrack = {
+    id,
+    title: params.title.trim().slice(0, 120),
+    artist: params.artist.trim().slice(0, 120),
+    kind: params.kind,
+    audio_url: params.audioUrl.trim(),
+    storage_path: (params.storagePath || "").trim().slice(0, 300),
+    artwork_url: (params.artworkUrl || "").trim(),
+    duration_sec: Math.max(1, Math.min(7200, Math.round(params.durationSec))),
+    position: nextPos,
+    active: params.active !== false,
+    created_at: now,
+  };
+
+  const creds = getSupabaseCredentials();
+  if (creds) {
+    try {
+      const inserted = await sbRest<Record<string, unknown>[]>(
+        creds,
+        "station_tracks?select=id,title,artist,kind,audio_url,storage_path,artwork_url,duration_sec,position,active,created_at",
+        {
+          method: "POST",
+          prefer: "return=representation",
+          body: JSON.stringify(track),
+        },
+      );
+      return inserted[0] ? normalizeTrackRow(inserted[0]) : track;
+    } catch (err) {
+      console.error("[supabase-store] storeCreateStationTrack error:", err);
+    }
+  }
+
+  await ensureLocalSqlSchema();
+  await radioBatch(
+    [
+      [
+        `INSERT INTO station_tracks
+          (id, title, artist, kind, audio_url, storage_path, artwork_url, duration_sec, position, active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          track.id,
+          track.title,
+          track.artist,
+          track.kind,
+          track.audio_url,
+          track.storage_path,
+          track.artwork_url,
+          track.duration_sec,
+          track.position,
+          track.active ? 1 : 0,
+          track.created_at,
+        ],
+      ],
+    ],
+    "write",
+  );
+  return track;
+}
+
+export async function storeUpdateStationTrack(
+  id: string,
+  patch: Partial<{
+    title: string;
+    artist: string;
+    kind: TrackKind;
+    artworkUrl: string;
+    durationSec: number;
+    position: number;
+    active: boolean;
+  }>,
+): Promise<StationTrack | null> {
+  const payload: Record<string, unknown> = {};
+  if (typeof patch.title === "string") payload.title = patch.title.trim().slice(0, 120);
+  if (typeof patch.artist === "string") payload.artist = patch.artist.trim().slice(0, 120);
+  if (patch.kind === "music" || patch.kind === "locucion") payload.kind = patch.kind;
+  if (typeof patch.artworkUrl === "string") payload.artwork_url = patch.artworkUrl.trim();
+  if (typeof patch.durationSec === "number") {
+    payload.duration_sec = Math.max(1, Math.min(7200, Math.round(patch.durationSec)));
+  }
+  if (typeof patch.position === "number") payload.position = Math.trunc(patch.position);
+  if (typeof patch.active === "boolean") payload.active = patch.active;
+
+  if (!Object.keys(payload).length) return null;
+
+  const creds = getSupabaseCredentials();
+  if (creds) {
+    try {
+      const updated = await sbRest<Record<string, unknown>[]>(
+        creds,
+        `station_tracks?id=eq.${encodeURIComponent(id)}&select=id,title,artist,kind,audio_url,storage_path,artwork_url,duration_sec,position,active,created_at`,
+        {
+          method: "PATCH",
+          prefer: "return=representation",
+          body: JSON.stringify(payload),
+        },
+      );
+      return updated[0] ? normalizeTrackRow(updated[0]) : null;
+    } catch (err) {
+      console.error("[supabase-store] storeUpdateStationTrack error:", err);
+    }
+  }
+
+  await ensureLocalSqlSchema();
+  const sets: string[] = [];
+  const args: (string | number | null)[] = [];
+  for (const [k, v] of Object.entries(payload)) {
+    sets.push(`${k}=?`);
+    args.push(typeof v === "boolean" ? (v ? 1 : 0) : (v as string | number));
+  }
+  args.push(id);
+  await radioBatch(
+    [[`UPDATE station_tracks SET ${sets.join(", ")} WHERE id=?`, args]],
+    "write",
+  );
+  const [rows] = await radioBatch(
+    [
+      [
+        "SELECT id, title, artist, kind, audio_url, storage_path, artwork_url, duration_sec, position, active, created_at FROM station_tracks WHERE id=?",
+        [id],
+      ],
+    ],
+    "read",
+  );
+  return rows[0] ? normalizeTrackRow(rows[0] as unknown as Record<string, unknown>) : null;
+}
+
+export async function storeReorderStationTracks(orderedIds: string[]): Promise<void> {
+  const uniqueIds = [...new Set(orderedIds.filter(Boolean))];
+  if (!uniqueIds.length) return;
+  const creds = getSupabaseCredentials();
+  if (creds) {
+    try {
+      await Promise.all(
+        uniqueIds.map((id, index) =>
+          sbRest(creds, `station_tracks?id=eq.${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ position: index }),
+          }),
+        ),
+      );
+      return;
+    } catch (err) {
+      console.error("[supabase-store] storeReorderStationTracks error:", err);
+    }
+  }
+
+  await ensureLocalSqlSchema();
+  await radioBatch(
+    uniqueIds.map((id, index) => [
+      "UPDATE station_tracks SET position=? WHERE id=?",
+      [index, id],
+    ]),
+    "write",
+  );
+}
+
+export async function storeDeleteStationTrack(id: string): Promise<boolean> {
+  const creds = getSupabaseCredentials();
+  if (creds) {
+    try {
+      const existing = await sbRest<
+        { id: string; storage_path: string; artwork_url: string }[]
+      >(
+        creds,
+        `station_tracks?id=eq.${encodeURIComponent(id)}&select=id,storage_path,artwork_url&limit=1`,
+      );
+      if (!existing.length) return false;
+      await sbRest(creds, `station_tracks?id=eq.${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const storagePath = existing[0].storage_path;
+      if (storagePath) {
+        await sbDeleteStationAudioObject(creds, storagePath);
+      }
+      // Also clean up uploaded cover art if stored inside station-audio/covers/
+      const coverPrefix = `${creds.url}/storage/v1/object/public/station-audio/`;
+      const artUrl = existing[0].artwork_url || "";
+      if (artUrl.startsWith(coverPrefix)) {
+        const artPath = decodeURIComponent(artUrl.slice(coverPrefix.length));
+        if (artPath.startsWith("covers/")) {
+          await sbDeleteStationAudioObject(creds, artPath);
+        }
+      }
+      return true;
+    } catch (err) {
+      console.error("[supabase-store] storeDeleteStationTrack error:", err);
+    }
+  }
+
+  await ensureLocalSqlSchema();
+  await radioBatch([["DELETE FROM station_tracks WHERE id=?", [id]]], "write");
+  return true;
 }

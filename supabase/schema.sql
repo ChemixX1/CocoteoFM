@@ -173,3 +173,313 @@ create policy "station_likes_api_access" on public.station_likes
   for all to anon, authenticated
   using (visitor is not null)
   with check (visitor is not null);
+
+create schema if not exists private;
+grant usage on schema private to service_role;
+
+create table if not exists public.station_counters (
+  station text primary key default 'cocoteo-fm',
+  likes_base bigint not null default 1200,
+  likes_real bigint not null default 0,
+  likes_count bigint not null default 1200,
+  online_base integer not null default 342,
+  online_min integer not null default 300,
+  online_max integer not null default 450,
+  online_real integer not null default 0,
+  online_count integer not null default 342,
+  online_updated_at bigint not null default 0,
+  updated_at bigint not null default 0,
+  constraint station_counters_likes_nonneg check (likes_base >= 0 and likes_real >= 0 and likes_count >= 0),
+  constraint station_counters_online_bounds check (online_min >= 0 and online_max >= online_min and online_base >= 0)
+);
+
+alter table public.station_counters enable row level security;
+
+grant select on table public.station_counters to anon, authenticated;
+grant select, insert, update, delete on table public.station_counters to service_role;
+
+drop policy if exists "station_counters_public_read" on public.station_counters;
+create policy "station_counters_public_read" on public.station_counters
+  for select to anon, authenticated
+  using (station is not null);
+
+create index if not exists presence_seen_visitor_listening_idx
+  on public.presence (seen desc, visitor, listening);
+
+create index if not exists station_likes_true_visitor_idx
+  on public.station_likes (visitor)
+  where liked = true;
+
+insert into public.station_counters (
+  station, likes_base, likes_real, likes_count,
+  online_base, online_min, online_max, online_real, online_count, online_updated_at, updated_at
+)
+select
+  'cocoteo-fm',
+  1200,
+  coalesce((select count(*)::bigint from public.station_likes where liked = true), 0),
+  1200 + coalesce((select count(*)::bigint from public.station_likes where liked = true), 0),
+  342, 300, 450, 0, 342,
+  (extract(epoch from clock_timestamp()) * 1000)::bigint,
+  (extract(epoch from clock_timestamp()) * 1000)::bigint
+on conflict (station) do nothing;
+
+create or replace function private.sync_station_likes_counter()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_real bigint;
+  v_now bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
+begin
+  select count(*)::bigint into v_real
+  from public.station_likes
+  where liked = true;
+
+  insert into public.station_counters (
+    station, likes_base, likes_real, likes_count, updated_at
+  )
+  values (
+    'cocoteo-fm', 1200, v_real, 1200 + v_real, v_now
+  )
+  on conflict (station) do update set
+    likes_real = excluded.likes_real,
+    likes_count = public.station_counters.likes_base + excluded.likes_real,
+    updated_at = excluded.updated_at;
+
+  return null;
+end;
+$$;
+
+create or replace trigger trg_sync_station_likes_counter
+after insert or update of liked or delete on public.station_likes
+for each statement
+execute function private.sync_station_likes_counter();
+
+create or replace function private.sync_station_online_counter()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_now bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
+  v_cutoff bigint := v_now - 45000;
+  v_real integer;
+  v_row public.station_counters%rowtype;
+  v_upper_base integer;
+  v_mid numeric;
+  v_bias numeric;
+  v_step integer;
+  v_next_base integer;
+  v_should_step boolean;
+begin
+  select count(distinct visitor)::integer into v_real
+  from public.presence
+  where seen > v_cutoff;
+
+  select * into v_row
+  from public.station_counters
+  where station = 'cocoteo-fm';
+
+  if not found then
+    insert into public.station_counters (
+      station, online_base, online_min, online_max, online_real, online_count, online_updated_at, updated_at
+    )
+    values (
+      'cocoteo-fm', 342, 300, 450, v_real, 342 + v_real, v_now, v_now
+    )
+    on conflict (station) do nothing;
+    return null;
+  end if;
+
+  v_upper_base := greatest(v_row.online_min, v_row.online_max - 20);
+  v_should_step := (v_now - v_row.online_updated_at) >= 25000;
+
+  if not v_should_step and v_row.online_real = v_real and v_row.online_base between v_row.online_min and v_upper_base then
+    return null;
+  end if;
+
+  v_next_base := least(v_upper_base, greatest(v_row.online_min, v_row.online_base));
+
+  if v_should_step then
+    v_mid := (v_row.online_min + v_upper_base) / 2.0;
+    v_bias := case
+      when v_next_base > v_mid + 20 then -0.35
+      when v_next_base < v_mid - 20 then 0.35
+      else 0
+    end;
+    v_step := round((random() * 2.0 - 1.0) + v_bias)::integer;
+    v_next_base := least(v_upper_base, greatest(v_row.online_min, v_next_base + v_step));
+  end if;
+
+  update public.station_counters
+  set
+    online_base = v_next_base,
+    online_real = v_real,
+    online_count = v_next_base + v_real,
+    online_updated_at = case when v_should_step then v_now else online_updated_at end,
+    updated_at = v_now
+  where station = 'cocoteo-fm'
+    and (
+      online_real is distinct from v_real
+      or online_base is distinct from v_next_base
+      or (v_should_step and online_updated_at <= v_now - 25000)
+    );
+
+  return null;
+end;
+$$;
+
+create or replace trigger trg_sync_station_online_counter
+after insert or update or delete on public.presence
+for each statement
+execute function private.sync_station_online_counter();
+
+create or replace function public.get_station_live_stats(cutoff_ms bigint)
+returns table (
+  real_connected bigint,
+  real_listeners bigint,
+  online_base integer,
+  online_min integer,
+  online_max integer,
+  connected bigint,
+  likes_count bigint
+)
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  with presence_stats as (
+    select
+      count(distinct p.visitor)::bigint as real_connected,
+      count(distinct p.visitor) filter (where p.listening = 1)::bigint as real_listeners
+    from public.presence as p
+    where p.seen > cutoff_ms
+  ),
+  counter as (
+    select
+      coalesce(sc.online_base, 342) as online_base,
+      coalesce(sc.online_min, 300) as online_min,
+      coalesce(sc.online_max, 450) as online_max,
+      coalesce(sc.likes_count, 1200) as likes_count
+    from public.station_counters as sc
+    where sc.station = 'cocoteo-fm'
+    union all
+    select 342, 300, 450, 1200
+    limit 1
+  )
+  select
+    ps.real_connected,
+    ps.real_listeners,
+    c.online_base,
+    c.online_min,
+    c.online_max,
+    (greatest(c.online_min, least(greatest(c.online_min, c.online_max - 20), c.online_base)) + ps.real_connected)::bigint as connected,
+    c.likes_count
+  from presence_stats ps
+  cross join counter c;
+$$;
+
+grant execute on function public.get_station_live_stats(bigint) to anon, authenticated, service_role;
+
+create table if not exists public.station_tracks (
+  id text primary key,
+  title text not null,
+  artist text not null default '',
+  kind text not null default 'music' check (kind in ('music', 'locucion')),
+  audio_url text not null,
+  storage_path text not null default '',
+  artwork_url text not null default '',
+  duration_sec integer not null check (duration_sec > 0 and duration_sec <= 7200),
+  position integer not null default 0,
+  active boolean not null default true,
+  created_at bigint not null
+);
+
+create index if not exists station_tracks_active_kind_pos_idx
+  on public.station_tracks (active, kind, position, created_at);
+
+create table if not exists public.station_schedule (
+  station text primary key default 'cocoteo-fm',
+  locucion_every integer not null default 3 check (locucion_every >= 0 and locucion_every <= 50),
+  epoch_ms bigint not null default 1795700000000,
+  updated_at bigint not null default 0
+);
+
+insert into public.station_schedule (station, locucion_every, epoch_ms, updated_at)
+values (
+  'cocoteo-fm',
+  3,
+  (extract(epoch from clock_timestamp()) * 1000)::bigint,
+  (extract(epoch from clock_timestamp()) * 1000)::bigint
+)
+on conflict (station) do nothing;
+
+alter table public.station_tracks enable row level security;
+alter table public.station_schedule enable row level security;
+
+grant select, insert, update, delete on table public.station_tracks, public.station_schedule to anon, authenticated, service_role;
+
+drop policy if exists "station_tracks_api_access" on public.station_tracks;
+create policy "station_tracks_api_access" on public.station_tracks
+  for all to anon, authenticated
+  using (id is not null)
+  with check (id is not null);
+
+drop policy if exists "station_schedule_api_access" on public.station_schedule;
+create policy "station_schedule_api_access" on public.station_schedule
+  for all to anon, authenticated
+  using (station is not null)
+  with check (station is not null);
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'station-audio',
+  'station-audio',
+  true,
+  52428800,
+  array[
+    'audio/mpeg',
+    'audio/mp3',
+    'audio/mp4',
+    'audio/x-m4a',
+    'audio/aac',
+    'audio/ogg',
+    'audio/wav',
+    'audio/x-wav',
+    'audio/webm',
+    'audio/flac',
+    'image/jpeg',
+    'image/png',
+    'image/webp'
+  ]
+)
+on conflict (id) do update set
+  public = true,
+  file_size_limit = 52428800,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "station_audio_storage_select" on storage.objects;
+create policy "station_audio_storage_select" on storage.objects
+  for select to anon, authenticated
+  using (bucket_id = 'station-audio');
+
+drop policy if exists "station_audio_storage_insert" on storage.objects;
+create policy "station_audio_storage_insert" on storage.objects
+  for insert to anon, authenticated
+  with check (bucket_id = 'station-audio');
+
+drop policy if exists "station_audio_storage_update" on storage.objects;
+create policy "station_audio_storage_update" on storage.objects
+  for update to anon, authenticated
+  using (bucket_id = 'station-audio')
+  with check (bucket_id = 'station-audio');
+
+drop policy if exists "station_audio_storage_delete" on storage.objects;
+create policy "station_audio_storage_delete" on storage.objects
+  for delete to anon, authenticated
+  using (bucket_id = 'station-audio');

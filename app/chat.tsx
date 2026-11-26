@@ -315,9 +315,10 @@ export default function Chat({
   const hasProfile = Boolean(channel.alias) && !pickingProfile;
   const activeChar =
     characterProfiles.find((c) => c.id === selectedChar) ?? characterProfiles[0];
-  const listeners = channel.online
-    ? Math.max(1, channel.room?.connected ?? 1)
-    : null;
+  const listeners =
+    channel.online && (channel.room?.connected ?? 0) > 0
+      ? channel.room.connected
+      : null;
   const listenerLabel = listeners == null
     ? t.listenerUnavailable
     : `${listeners} ${listeners === 1 ? t.listenerSingular : t.listenerPlural}`;
