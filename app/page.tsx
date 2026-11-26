@@ -1,0 +1,169 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight, ChevronDown, Radio, ShoppingBag } from "lucide-react";
+import { GameShelf, JumpIntoOnline, RockstarStore } from "./rockstar-sections";
+import Player from "./player";
+import Chat from "./chat";
+import { useRoom } from "./use-room";
+import { type Lang, translations } from "@/lib/i18n";
+
+const gta = "https://www.rockstargames.com/VI";
+export default function Home() {
+  const [playing, setPlaying] = useState(false);
+  const [lang, setLang] = useState<Lang>("es");
+  const channel = useRoom(playing);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const heroRef = useRef<HTMLElement>(null);
+  const t = translations[lang];
+  const stations = [
+    { name: "Flash FM", href: gta + "/music/flash-fm" },
+    { name: "Afro Bank FM", href: gta + "/music/afrobank" },
+    { name: "Back Country Radio", href: gta + "/music/back-country-radio" },
+    { name: t.nav.allStations, href: gta + "/music" },
+  ];
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const saved = localStorage.getItem("cocoteo.lang");
+      if (saved === "es" || saved === "en") setLang(saved);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.title = t.meta.title;
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc) metaDesc.setAttribute("content", t.meta.description);
+  }, [lang, t.meta.description, t.meta.title]);
+
+  useEffect(() => {
+    const shell = shellRef.current;
+    const hero = heroRef.current;
+    if (!shell || !hero) return;
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const limit = Math.max(260, hero.offsetHeight * 0.78);
+      const progress = Math.min(1, Math.max(0, window.scrollY / limit));
+      shell.style.setProperty("--hero-scroll", progress.toFixed(4));
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, []);
+
+  function toggleLang() {
+    setLang((prev) => {
+      const next: Lang = prev === "es" ? "en" : "es";
+      localStorage.setItem("cocoteo.lang", next);
+      return next;
+    });
+  }
+
+  return (
+    <>
+      <header className="site-header">
+        <div className="wrap header-inner">
+          <div className="header-brand">
+            <a className="identity" href={gta} target="_blank" rel="noreferrer" aria-label={t.nav.siteAria}>
+              <img className="gta-logo" src="/art/gta-vi.png" alt="Grand Theft Auto VI" />
+            </a>
+            <span className="brand-divider" aria-hidden="true" />
+            <h1 id="station-title" className="nav-brand-logo">
+              <img className="cocoteo-logo" src="/art/cocoteo_fm_arqueado.svg" alt="Cocoteo FM" />
+            </h1>
+          </div>
+          <nav className="header-nav" aria-label={t.nav.navAria}>
+            <button className="nav-radio" popoverTarget="radio-links">
+              <Radio size={18} /> {t.nav.radios} <ChevronDown size={14} />
+            </button>
+            <div id="radio-links" className="radio-links" popover="auto">
+              {stations.map(station => (
+                <a key={station.href} href={station.href} target="_blank" rel="noreferrer">
+                  {station.name} <ArrowUpRight size={14} />
+                </a>
+              ))}
+            </div>
+            <a className="nav-link" href="https://www.rockstargames.com/downloads" target="_blank" rel="noreferrer">
+              {t.nav.downloads}
+            </a>
+            <a className="nav-link" href="https://store.rockstargames.com/" target="_blank" rel="noreferrer">
+              {t.nav.store}
+            </a>
+            <a className="nav-link" href="https://support.rockstargames.com/" target="_blank" rel="noreferrer">
+              {t.nav.support}
+            </a>
+            <div className="nav-actions">
+              <a className="buy-link" href="https://store.rockstargames.com/es/game/buy-gta-vi" target="_blank" rel="noreferrer">
+                <ShoppingBag size={16} /> {t.nav.buyGame}
+              </a>
+              <button
+                type="button"
+                className="translate-btn"
+                onClick={toggleLang}
+                aria-label={t.nav.translateAria}
+                title={t.nav.translateTitle}
+                aria-pressed={lang === "en"}
+              >
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <path
+                    d="M3 5H15M9 3V5M10.048 14.5C8.50771 12.9062 7.27503 11.0416 6.412 9M12.5 18H19.5M11 21L16 11L21 21M12.751 5C11.783 10.77 8.07 15.61 3 18.129"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    stroke="currentColor"
+                  />
+                </svg>
+              </button>
+            </div>
+          </nav>
+        </div>
+      </header>
+      <div ref={shellRef} className="page-shell">
+        <div className="page-atmosphere" aria-hidden="true" />
+        <main>
+          <section ref={heroRef} className="radio-hero" aria-labelledby="station-title">
+            <img className="scene-image" src="/art/hero-sunset.png" alt="" fetchPriority="high" />
+            <div className="hero-inner wrap">
+              <div className="broadcast-stage">
+                <div className="station-column">
+                  <div className="location hero-location">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M11 9.86V16L12 18L13 16V9.86C14.72 9.41 16 7.86 16 6C16 3.79 14.21 2 12 2C9.79 2 8 3.79 8 6C8 7.86 9.28 9.41 11 9.86ZM12 4C13.1 4 14 4.9 14 6C14 7.1 13.1 8 12 8C10.9 8 10 7.1 10 6C10 4.9 10.9 4 12 4Z"
+                        fill="currentColor"
+                      />
+                      <path
+                        d="M15 14.17V16.18C18.29 16.59 20 17.59 20 18C20 18.51 17.25 20 12 20C6.75 20 4 18.51 4 18C4 17.6 5.71 16.59 9 16.18V14.17C5.25 14.59 2 15.83 2 18C2 20.75 7.18 22 12 22C16.82 22 22 20.75 22 18C22 15.82 18.75 14.59 15 14.17Z"
+                        fill="currentColor"
+                      />
+                    </svg>
+                    {t.hero.location}
+                  </div>
+                  <Player onPlaying={setPlaying} lang={lang} />
+                </div>
+                <Chat channel={channel} lang={lang} />
+                <p className="station-description">
+                  <strong>{t.hero.stationStrong}</strong>{" "}
+                  {t.hero.stationBody}
+                </p>
+              </div>
+            </div>
+          </section>
+          <JumpIntoOnline />
+          <RockstarStore lang={lang} />
+        </main>
+        <GameShelf lang={lang} />
+      </div>
+    </>
+  );
+}

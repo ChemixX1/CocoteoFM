@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1980" height="550" viewBox="44 128 1000 278" role="img" aria-labelledby="logo-title">
+  <title id="logo-title">Cocoteo FM — logo arqueado</title>
+  <defs>
+    <linearGradient id="pink" x1="0" y1="0" x2="0.16" y2="1" gradientUnits="objectBoundingBox">
+      <stop offset="0" stop-color="#fff2f9"/><stop offset="0.3" stop-color="#fbd7ed"/><stop offset="0.7" stop-color="#f8c2df"/><stop offset="1" stop-color="#ffe2f0"/>
+    </linearGradient>
+    <linearGradient id="mint" x1="0" y1="0" x2="0.12" y2="1" gradientUnits="objectBoundingBox">
+      <stop offset="0" stop-color="#fff1e8"/><stop offset="0.36" stop-color="#dcebe6"/><stop offset="0.76" stop-color="#a2c7c9"/><stop offset="1" stop-color="#c4dcdb"/>
+    </linearGradient>
+    <path id="c1" d="M 108,138 C 64,138 56,163 56,204 L 56,281 C 56,321 76,343 119,343 C 160,343 185,322 185,284 Q 185,275 176,275 L 140,275 Q 132,275 132,285 L 132,289 Q 132,301 120,301 Q 107,301 107,286 L 107,196 Q 107,182 120,182 Q 133,182 133,198 L 133,202 Q 133,209 140,210 L 177,215 Q 185,216 184,207 C 181,168 147,139 108,138 Z"/>
+    <path id="o1" fill-rule="evenodd" d="M 253,161 C 209,160 190,181 190,220 L 190,287 C 190,322 213,343 254,343 C 298,343 320,320 320,286 L 320,220 C 320,182 296,162 253,161 Z M 254,201 C 263,201 268,206 268,217 L 268,290 C 268,301 263,306 255,306 C 245,306 241,301 241,290 L 241,217 C 241,206 245,201 254,201 Z"/>
+    <path id="c2" d="M 391,175 C 347,175 329,192 329,226 L 329,289 C 329,324 350,343 392,343 C 432,343 456,323 456,290 Q 456,285 450,285 L 412,285 Q 405,285 404,292 L 404,297 Q 403,308 392,308 Q 379,308 379,295 L 379,224 Q 379,212 391,212 Q 403,212 404,224 L 404,229 Q 404,235 411,235 L 449,235 Q 456,235 456,228 C 453,194 430,175 391,175 Z"/>
+    <path id="o2" fill-rule="evenodd" d="M 527,181 C 485,181 464,199 464,229 L 464,290 C 464,324 486,343 528,343 C 570,343 594,323 594,290 L 594,229 C 594,197 571,181 527,181 Z M 528,216 Q 542,216 542,229 L 542,297 Q 542,310 529,310 Q 515,310 515,296 L 515,229 Q 515,216 528,216 Z"/>
+    <path id="t" d="M 603,184 L 726,175 Q 735,174 735,182 L 735,205 Q 735,213 726,214 L 693,216 L 693,333 Q 693,340 685,340 L 646,340 Q 639,340 639,333 L 639,216 L 603,218 Q 597,218 597,211 L 597,191 Q 597,185 603,184 Z"/>
+    <path id="e" d="M 749,172 L 854,158 Q 861,157 861,165 L 861,187 Q 861,195 853,196 L 794,204 L 794,232 L 829,229 Q 838,228 838,237 L 838,258 Q 838,265 831,266 L 794,270 L 794,301 L 855,300 Q 863,300 863,309 L 863,333 Q 863,340 855,340 L 749,340 Q 741,340 741,332 L 741,180 Q 741,173 749,172 Z"/>
+    <path id="o3" fill-rule="evenodd" d="M 942,139 C 896,142 870,172 870,210 L 870,287 C 870,323 890,343 935,343 C 977,343 999,321 1000,282 L 1000,197 C 1000,157 979,134 942,139 Z M 937,183 Q 949,181 949,196 L 949,286 Q 949,301 936,302 Q 922,302 922,288 L 922,202 Q 922,187 937,183 Z"/>
+    <path id="f" d="M 855,308 Q 863,300 882,297 L 916,292 Q 925,291 927,298 L 930,309 Q 931,315 924,316 L 890,323 L 891,338 L 915,333 Q 922,331 924,338 L 926,347 Q 927,352 920,354 L 894,359 Q 894,379 901,391 Q 903,397 895,399 L 880,400 Q 872,399 868,390 C 864,372 864,350 866,330 Q 858,328 855,320 Q 852,313 855,308 Z"/>
+    <path id="m" d="M 934,291 Q 938,287 954,288 Q 960,288 962,295 L 969,320 L 977,291 Q 980,284 988,283 L 1002,282 Q 1009,282 1012,291 L 1030,376 Q 1032,383 1024,385 L 1011,388 Q 1003,389 1000,381 L 991,350 L 982,373 Q 980,378 971,377 L 965,376 Q 959,375 957,368 L 949,349 Q 948,371 958,385 Q 961,391 952,393 L 939,394 Q 929,393 925,385 C 918,368 922,342 926,322 L 931,298 Q 932,293 934,291 Z"/>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <g fill="url(#pink)">
+      <use xlink:href="#c1" stroke="#211418" stroke-width="7"/><use xlink:href="#c1" stroke="#fff1f8" stroke-width="2.5"/>
+      <use xlink:href="#o1" stroke="#211418" stroke-width="7"/><use xlink:href="#o1" stroke="#fff1f8" stroke-width="2.5"/>
+      <use xlink:href="#c2" stroke="#211418" stroke-width="7"/><use xlink:href="#c2" stroke="#fff1f8" stroke-width="2.5"/>
+      <use xlink:href="#o2" stroke="#211418" stroke-width="7"/><use xlink:href="#o2" stroke="#fff1f8" stroke-width="2.5"/>
+      <use xlink:href="#t" stroke="#211418" stroke-width="7"/><use xlink:href="#t" stroke="#fff1f8" stroke-width="2.5"/>
+      <use xlink:href="#e" stroke="#211418" stroke-width="7"/><use xlink:href="#e" stroke="#fff1f8" stroke-width="2.5"/>
+      <use xlink:href="#o3" stroke="#211418" stroke-width="7"/><use xlink:href="#o3" stroke="#fff1f8" stroke-width="2.5"/>
+    </g>
+    <g fill="url(#mint)">
+      <use xlink:href="#f" stroke="#211418" stroke-width="7"/><use xlink:href="#f" stroke="#e7e9dc" stroke-width="1.8"/>
+      <use xlink:href="#m" stroke="#211418" stroke-width="7"/><use xlink:href="#m" stroke="#e7e9dc" stroke-width="1.8"/>
+    </g>
+  </g>
+</svg>
