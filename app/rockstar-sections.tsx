@@ -4,40 +4,37 @@ import { rockstarGames } from "@/lib/rockstar-games";
 import { rockstarMerch, rockstarMerchCollection } from "@/lib/rockstar-merch";
 import { type Lang, translations } from "@/lib/i18n";
 
-const onlineCards = [
+const onlineCardSpecs = [
   {
-    name: "GTA+",
+    key: "gtaPlus",
     image: "gta-plus",
-    text: "The premium Membership for GTA Online players.",
-    action: "Learn More",
     href: "https://www.rockstargames.com/gta-plus/join",
   },
   {
-    name: "License Plate Creator",
+    key: "licensePlates",
     image: "license-plates",
-    text: "Create your own personalized license plates.",
-    action: "Create Now",
     href: "https://www.rockstargames.com/gta-online/license-plates",
   },
   {
-    name: "The Kortz Center Heist",
+    key: "kortzCenter",
     image: "kortz-center",
-    text: "",
-    action: "Watch Trailer",
     href: "https://www.rockstargames.com/?view=gta-online-the-kortz-center-heist-trailer",
   },
   {
-    name: "Career Progress",
+    key: "careerProgress",
     image: "career-progress",
-    text: "See all the challenges that you’ve completed in your GTA Online Career.",
-    action: "View Progress",
     href: "https://www.rockstargames.com/gta-online/career-progress",
   },
-];
+] as const;
 
-export function JumpIntoOnline() {
+export function JumpIntoOnline({ lang }: { lang: Lang }) {
+  const t = translations[lang].online;
   return (
-    <section className="online-section" aria-labelledby="jump-title" lang="en">
+    <section
+      className="online-section"
+      aria-labelledby="jump-title"
+      lang={lang === "en" ? "en" : undefined}
+    >
       <div className="wrap">
         <h2 id="jump-title" className="section-heading-brand">
           <img
@@ -45,36 +42,42 @@ export function JumpIntoOnline() {
             src="/art/rockstar.ico"
             alt=""
             aria-hidden="true"
+            draggable={false}
           />
-          <span>Jump Into GTA Online</span>
+          <span>{t.heading}</span>
         </h2>
         <div className="online-grid">
-          {onlineCards.map((card) => (
-            <a
-              className="online-card"
-              key={card.image}
-              href={card.href}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <img
-                src={`/art/online/${card.image}.webp`}
-                alt={card.name}
-                width="720"
-                height="1080"
-                loading="lazy"
-              />
-              <div className="online-copy">
-                {card.text && <p>{card.text}</p>}
-                <span className="online-action">
-                  {card.image === "kortz-center" && (
-                    <Play aria-hidden="true" fill="currentColor" />
-                  )}
-                  {card.action}
-                </span>
-              </div>
-            </a>
-          ))}
+          {onlineCardSpecs.map((spec) => {
+            const card = t.cards[spec.key];
+            return (
+              <a
+                className="online-card"
+                key={spec.image}
+                href={spec.href}
+                target="_blank"
+                rel="noreferrer"
+                draggable={false}
+              >
+                <img
+                  src={`/art/online/${spec.image}.webp`}
+                  alt={card.name}
+                  width="720"
+                  height="1080"
+                  loading="lazy"
+                  draggable={false}
+                />
+                <div className="online-copy">
+                  {card.text && <p>{card.text}</p>}
+                  <span className="online-action">
+                    {spec.image === "kortz-center" && (
+                      <Play aria-hidden="true" fill="currentColor" />
+                    )}
+                    {card.action}
+                  </span>
+                </div>
+              </a>
+            );
+          })}
         </div>
       </div>
     </section>
@@ -102,6 +105,7 @@ export function RockstarStore({ lang }: { lang: Lang }) {
               src="/art/rockstar.ico"
               alt=""
               aria-hidden="true"
+              draggable={false}
             />
             <span>{t.heading}</span>
           </h2>
@@ -118,6 +122,7 @@ export function RockstarStore({ lang }: { lang: Lang }) {
               href={product.href}
               target="_blank"
               rel="noreferrer"
+              draggable={false}
             >
               <img
                 src={product.image}
@@ -125,6 +130,7 @@ export function RockstarStore({ lang }: { lang: Lang }) {
                 width="800"
                 height="800"
                 loading="lazy"
+                draggable={false}
               />
               <div className="store-card-overlay">
                 <h3>{lang === "en" ? product.nameEn : product.name}</h3>
@@ -176,6 +182,7 @@ export function GameShelf({ lang }: { lang: Lang }) {
                         width="248"
                         height="310"
                         loading="lazy"
+                        draggable={false}
                       />
                     </li>
                   ))}

@@ -4,12 +4,12 @@ import {
   AudioLines,
   Pause,
   Play,
-  Repeat,
   SkipBack,
   SkipForward,
   Volume2,
   VolumeX,
 } from "lucide-react";
+import PulseHeart from "@/components/PulseHeart";
 import { type Lang, translations } from "@/lib/i18n";
 
 function idleBarLevel(ratio: number): number {
@@ -41,12 +41,16 @@ export default function Player({
   const sample = sampleSelected || !station.stream;
   const [playing, setPlaying] = useState(false),
     [waiting, setWaiting] = useState(false),
-    [looping, setLooping] = useState(true),
+    [liked, setLiked] = useState(false),
+    [likeCount, setLikeCount] = useState(1204),
     [errorKey, setErrorKey] = useState<"" | "connect" | "sample" | "streamLost">("");
+  const likeTouched = useRef(false);
   const [volume, setVolume] = useState(75),
     [muted, setMuted] = useState(false);
   const audio = useRef<HTMLAudioElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
+    rotor = useRef<HTMLDivElement>(null),
+    playingRef = useRef(false),
     smoothed = useRef<Float32Array>(new Float32Array(256));
   const context = useRef<AudioContext | null>(null),
     analyser = useRef<AnalyserNode | null>(null);
@@ -66,10 +70,22 @@ export default function Player({
     }
     void refresh();
     const timer = setInterval(refresh, 20000);
+    fetch("/api/station/like", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { count?: number; liked?: boolean } | null) => {
+        if (!active || !data || likeTouched.current) return;
+        if (typeof data.liked === "boolean") setLiked(data.liked);
+        if (typeof data.count === "number") setLikeCount(data.count);
+      })
+      .catch(() => {});
     const raf = requestAnimationFrame(() => {
       const saved = localStorage.getItem("cocoteo.volume");
       if (saved !== null && Number.isFinite(+saved)) {
         setVolume(Math.min(100, Math.max(0, +saved)));
+      }
+      if (!likeTouched.current) {
+        const savedLike = localStorage.getItem("cocoteo.liked");
+        if (savedLike === "1") setLiked(true);
       }
     });
     return () => {
@@ -84,13 +100,37 @@ export default function Player({
     if (audio.current) {
       audio.current.volume = volume / 100;
       audio.current.muted = muted;
-      audio.current.loop = looping;
+      audio.current.loop = true;
     }
-  }, [volume, muted, looping]);
+  }, [volume, muted]);
 
   useEffect(() => {
+    playingRef.current = playing;
     onPlaying(playing);
   }, [playing, onPlaying]);
+
+  useEffect(() => {
+    const discRotor = rotor.current;
+    if (!discRotor) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    let frame = 0;
+    let angle = 0;
+    let speed = 360 / 14;
+    let lastTime = performance.now();
+
+    function spin(now: number) {
+      const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+      lastTime = now;
+      const targetSpeed = playingRef.current ? 60 : 360 / 14;
+      speed += (targetSpeed - speed) * Math.min(1, dt * 6);
+      angle = (angle + speed * dt) % 360;
+      if (discRotor) discRotor.style.transform = `rotate(${angle.toFixed(2)}deg)`;
+      frame = requestAnimationFrame(spin);
+    }
+
+    frame = requestAnimationFrame(spin);
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   useEffect(() => {
     const surface = canvas.current;
@@ -251,6 +291,8 @@ export default function Player({
           ? t.streamLostError
           : "";
 
+  const showTrackLabel = waiting || !sample;
+
   return (
     <section
       className="player"
@@ -258,30 +300,35 @@ export default function Player({
       aria-label={t.sectionAria}
     >
       <div className="track-floating">
-        {(waiting || !sample) && (
-          <span className="micro track-label">
-            <AudioLines size={13} />
-            {waiting ? t.loading : playing ? t.live : t.station}
-          </span>
-        )}
+        <span
+          className="micro track-label"
+          data-visible={showTrackLabel || undefined}
+          aria-hidden={!showTrackLabel || undefined}
+        >
+          <AudioLines size={13} />
+          {waiting ? t.loading : playing ? t.live : t.station}
+        </span>
         <h2>{sample ? t.sampleTitle : station.title || t.defaultTitle}</h2>
         <p>{sample ? t.sampleArtist : station.artist || t.defaultArtist}</p>
       </div>
 
       <div className="player-stage">
         <div className="vinyl-disc" aria-hidden="true">
-          <div className="vinyl-grooves" />
-          <div className="vinyl-sheen" />
-          <div className="vinyl-label">
-            <img
-              src={coverSrc}
-              alt=""
-              onError={(e) => {
-                e.currentTarget.onerror = null;
-                e.currentTarget.src = "/art/station-cover.jpg";
-              }}
-            />
-            <span className="vinyl-hole" />
+          <div ref={rotor} className="vinyl-rotor">
+            <div className="vinyl-grooves" />
+            <div className="vinyl-sheen" />
+            <div className="vinyl-label">
+              <img
+                src={coverSrc}
+                alt=""
+                draggable={false}
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = "/art/station-cover.jpg";
+                }}
+              />
+              <span className="vinyl-hole" />
+            </div>
           </div>
         </div>
 
@@ -293,49 +340,51 @@ export default function Player({
       </div>
 
       <div className="transport">
-        <button
-          type="button"
-          className="transport-live"
-          aria-label={
-            station.stream
-              ? sample
-                ? t.switchToLive
-                : t.switchToSample
-              : t.liveBroadcast
-          }
-          title={
-            station.stream
-              ? sample
-                ? t.switchToLive
-                : t.switchToSample
-              : t.liveBroadcast
-          }
-          onClick={() => {
-            if (station.stream) {
-              audio.current?.pause();
-              setErrorKey("");
-              setWaiting(false);
-              setSampleSelected(!sample);
-            } else if (audio.current) {
-              audio.current.currentTime = 0;
+        <div className="transport-side transport-side-left">
+          <button
+            type="button"
+            className="transport-live"
+            aria-label={
+              station.stream
+                ? sample
+                  ? t.switchToLive
+                  : t.switchToSample
+                : t.liveBroadcast
             }
-          }}
-        >
-          <span className="live-dot" aria-hidden="true" />
-          <span>{t.liveBadge}</span>
-        </button>
+            title={
+              station.stream
+                ? sample
+                  ? t.switchToLive
+                  : t.switchToSample
+                : t.liveBroadcast
+            }
+            onClick={() => {
+              if (station.stream) {
+                audio.current?.pause();
+                setErrorKey("");
+                setWaiting(false);
+                setSampleSelected(!sample);
+              } else if (audio.current) {
+                audio.current.currentTime = 0;
+              }
+            }}
+          >
+            <span className="live-dot" aria-hidden="true" />
+            <span>{t.liveBadge}</span>
+          </button>
 
-        <button
-          type="button"
-          className="transport-step"
-          aria-label={t.previousRestart}
-          title={t.previousRestart}
-          onClick={() => {
-            if (audio.current) audio.current.currentTime = 0;
-          }}
-        >
-          <SkipBack size={28} fill="currentColor" />
-        </button>
+          <button
+            type="button"
+            className="transport-step"
+            aria-label={t.previousRestart}
+            title={t.previousRestart}
+            onClick={() => {
+              if (audio.current) audio.current.currentTime = 0;
+            }}
+          >
+            <SkipBack size={28} fill="currentColor" />
+          </button>
+        </div>
 
         <button
           type="button"
@@ -351,35 +400,66 @@ export default function Player({
           )}
         </button>
 
-        <button
-          type="button"
-          className="transport-step"
-          aria-label={t.next}
-          title={t.next}
-          onClick={() => {
-            const el = audio.current;
-            if (!el) return;
-            if (sample && Number.isFinite(el.duration) && el.duration > 0) {
-              el.currentTime = (el.currentTime + 12) % el.duration;
-            } else if (!el.paused) {
-              el.load();
-              void el.play().catch(() => {});
-            }
-          }}
-        >
-          <SkipForward size={28} fill="currentColor" />
-        </button>
+        <div className="transport-side transport-side-right">
+          <button
+            type="button"
+            className="transport-step"
+            aria-label={t.next}
+            title={t.next}
+            onClick={() => {
+              const el = audio.current;
+              if (!el) return;
+              if (sample && Number.isFinite(el.duration) && el.duration > 0) {
+                el.currentTime = (el.currentTime + 12) % el.duration;
+              } else if (!el.paused) {
+                el.load();
+                void el.play().catch(() => {});
+              }
+            }}
+          >
+            <SkipForward size={28} fill="currentColor" />
+          </button>
 
-        <button
-          type="button"
-          className="transport-aux"
-          data-active={looping || undefined}
-          aria-label={looping ? t.repeatOn : t.repeatOff}
-          title={looping ? t.repeatOn : t.repeatOff}
-          onClick={() => setLooping((v) => !v)}
-        >
-          <Repeat size={22} />
-        </button>
+          <PulseHeart
+            className="transport-pulse-heart"
+            liked={liked}
+            count={likeCount}
+            onChange={(nextLiked, nextCount) => {
+              likeTouched.current = true;
+              setLiked(nextLiked);
+              setLikeCount(nextCount);
+              localStorage.setItem("cocoteo.liked", nextLiked ? "1" : "0");
+              void fetch("/api/station/like", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ liked: nextLiked }),
+              })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((data: { count?: number; liked?: boolean } | null) => {
+                  if (!data) return;
+                  if (typeof data.liked === "boolean") setLiked(data.liked);
+                  if (typeof data.count === "number") setLikeCount(data.count);
+                })
+                .catch(() => {});
+            }}
+            showCount
+            icon="heart"
+            idleOutline
+            size={28}
+            corner={24}
+            likedColor="#ff4d6d"
+            idleColor="#8b8b93"
+            pillColor="#261626db"
+            textColor="#f5f5f5"
+            duration={560}
+            dotSize={0.3}
+            overshoot={1.7}
+            beat={3}
+            rollDuration={350}
+            disabled={false}
+            label={t.likeStation}
+          />
+        </div>
       </div>
 
       <div className="volume-minimal">

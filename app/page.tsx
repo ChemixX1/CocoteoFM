@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, ChevronDown, Radio, ShoppingBag } from "lucide-react";
+import { ChevronDown, Radio, ShoppingBag } from "lucide-react";
 import { GameShelf, JumpIntoOnline, RockstarStore } from "./rockstar-sections";
 import Player from "./player";
 import Chat from "./chat";
@@ -11,15 +11,16 @@ const gta = "https://www.rockstargames.com/VI";
 export default function Home() {
   const [playing, setPlaying] = useState(false);
   const [lang, setLang] = useState<Lang>("es");
+  const [radiosOpen, setRadiosOpen] = useState(false);
   const channel = useRoom(playing);
   const shellRef = useRef<HTMLDivElement>(null);
   const heroRef = useRef<HTMLElement>(null);
   const t = translations[lang];
   const stations = [
-    { name: "Flash FM", href: gta + "/music/flash-fm" },
-    { name: "Afro Bank FM", href: gta + "/music/afrobank" },
-    { name: "Back Country Radio", href: gta + "/music/back-country-radio" },
-    { name: t.nav.allStations, href: gta + "/music" },
+    "Flash FM",
+    "Afro Bank FM",
+    "Back Country Radio",
+    t.nav.allStations,
   ];
 
   useEffect(() => {
@@ -74,24 +75,50 @@ export default function Home() {
       <header className="site-header">
         <div className="wrap header-inner">
           <div className="header-brand">
-            <a className="identity" href={gta} target="_blank" rel="noreferrer" aria-label={t.nav.siteAria}>
-              <img className="gta-logo" src="/art/gta-vi.png" alt="Grand Theft Auto VI" />
+            <a className="identity" href={gta} target="_blank" rel="noreferrer" aria-label={t.nav.siteAria} draggable={false}>
+              <img className="gta-logo" src="/art/gta-vi.png" alt="Grand Theft Auto VI" draggable={false} />
             </a>
             <span className="brand-divider" aria-hidden="true" />
             <h1 id="station-title" className="nav-brand-logo">
-              <img className="cocoteo-logo" src="/art/cocoteo_fm_arqueado.svg" alt="Cocoteo FM" />
+              <img className="cocoteo-logo" src="/art/cocoteo_fm_arqueado.svg" alt="Cocoteo FM" draggable={false} />
             </h1>
           </div>
           <nav className="header-nav" aria-label={t.nav.navAria}>
-            <button className="nav-radio" popoverTarget="radio-links">
-              <Radio size={18} /> {t.nav.radios} <ChevronDown size={14} />
-            </button>
-            <div id="radio-links" className="radio-links" popover="auto">
-              {stations.map(station => (
-                <a key={station.href} href={station.href} target="_blank" rel="noreferrer">
-                  {station.name} <ArrowUpRight size={14} />
-                </a>
-              ))}
+            <div
+              className="nav-radio-menu"
+              data-open={radiosOpen || undefined}
+              onMouseEnter={() => setRadiosOpen(true)}
+              onMouseLeave={() => setRadiosOpen(false)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setRadiosOpen(false);
+              }}
+            >
+              <button
+                type="button"
+                className="nav-radio"
+                aria-expanded={radiosOpen}
+                aria-controls="radio-links"
+              >
+                <Radio size={18} /> {t.nav.radios} <ChevronDown size={14} />
+              </button>
+              <div className="radio-dropdown">
+                <div id="radio-links" className="radio-links">
+                  {stations.map((station) => (
+                    <button
+                      key={station}
+                      type="button"
+                      className="radio-option"
+                      aria-disabled="true"
+                      aria-label={`${station} — ${t.nav.comingSoon}`}
+                    >
+                      <span className="radio-option-name">{station}</span>
+                      <span className="radio-option-soon" aria-hidden="true">
+                        {t.nav.comingSoon}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
             <a className="nav-link" href="https://www.rockstargames.com/downloads" target="_blank" rel="noreferrer">
               {t.nav.downloads}
@@ -132,7 +159,7 @@ export default function Home() {
         <div className="page-atmosphere" aria-hidden="true" />
         <main>
           <section ref={heroRef} className="radio-hero" aria-labelledby="station-title">
-            <img className="scene-image" src="/art/hero-sunset.png" alt="" fetchPriority="high" />
+            <img className="scene-image" src="/art/hero-sunset.png" alt="" fetchPriority="high" draggable={false} />
             <div className="hero-inner wrap">
               <div className="broadcast-stage">
                 <div className="station-column">
@@ -159,7 +186,7 @@ export default function Home() {
               </div>
             </div>
           </section>
-          <JumpIntoOnline />
+          <JumpIntoOnline lang={lang} />
           <RockstarStore lang={lang} />
         </main>
         <GameShelf lang={lang} />

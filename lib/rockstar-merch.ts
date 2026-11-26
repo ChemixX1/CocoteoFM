@@ -42,7 +42,7 @@ export const rockstarMerch = [
     href: "https://store.rockstargames.com/merchandise/buy-grand-theft-auto-vi-and-rockstar-games-holographic-sticker-collection",
   },
   {
-    name: "GTA VI: The Album en vinilo",
+    name: "GTA VI: El álbum en vinilo",
     nameEn: "GTA VI: The Album Vinyl",
     image: "/art/merch/album-vinyl.webp",
     alt: "Edición de Grand Theft Auto VI: The Album con dos vinilos magenta moteados de azul",

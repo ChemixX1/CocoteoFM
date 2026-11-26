@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import MediaProtection from "@/components/media-protection";
 import { translations } from "@/lib/i18n";
 import "./globals.css";
 export const metadata: Metadata = {
@@ -27,7 +28,10 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="es">
-      <body>{children}</body>
+      <body>
+        <MediaProtection />
+        {children}
+      </body>
     </html>
   );
 }

@@ -1,6 +1,6 @@
 import { createClient } from "@libsql/client/web";
 
-export type RadioStatement = [sql: string, args?: (string | number)[]];
+export type RadioStatement = [sql: string, args?: (string | number | null)[]];
 export const stationConfig = process.env;
 
 let client: ReturnType<typeof createClient> | undefined;
