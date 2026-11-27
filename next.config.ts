@@ -12,6 +12,7 @@ const nextConfig: NextConfig = {
   },
   async rewrites() {
     return { beforeFiles: isBooth ? [
+      { source: "/google369c08aa911df633.html", destination: "/404" },
       { source: "/api/station/:path*", destination: siteUrl + "/api/station/:path*" },
       { source: "/api/payments/:path*", destination: siteUrl + "/api/payments/:path*" },
     ] : [], afterFiles: [], fallback: [] };

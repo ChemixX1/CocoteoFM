@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { ChevronDown, ChevronUp, Music2, Pause, Play } from "lucide-react"
+import { ChevronDown, ChevronUp, Pause, Play } from "lucide-react"
 import { toast } from "sonner"
 
 import { Badge } from "@/vendor/mixcn/components/ui/badge"
@@ -17,6 +17,8 @@ import type { DeckEngine } from "@/vendor/mixcn/lib/dj/deck-engine"
 import { formatBpm, formatPitch, formatTime } from "@/vendor/mixcn/lib/dj/format"
 import { HOT_CUE_COUNT, type DeckId } from "@/vendor/mixcn/lib/dj/types"
 import { cn } from "@/vendor/mixcn/lib/utils"
+import { radio } from "../../radio"
+import type { LibraryChoice } from "./track-library"
 
 const PITCH_RANGE = 20 // ±20%
 const LOOP_BARS = [
@@ -32,11 +34,25 @@ interface DeckProps {
   deckId: DeckId
   deck: DeckEngine
   otherDeck: DeckEngine
+  choices: LibraryChoice[]
   className?: string
 }
 
-export function Deck({ deckId, deck, otherDeck, className }: DeckProps) {
+export function Deck({ deckId, deck, otherDeck, choices, className }: DeckProps) {
   useDeckVersion(deck)
+  const [pending, setPending] = React.useState(false)
+  const selection = React.useRef(0)
+  async function chooseTrack(id: string) {
+    const version = ++selection.current
+    setPending(true)
+    try {
+      await radio.loadTrack(id, deckId)
+    } catch (error) {
+      if (version === selection.current) toast.error(error instanceof Error ? error.message : "No se pudo cargar la pista.")
+    } finally {
+      if (version === selection.current) setPending(false)
+    }
+  }
   const track = deck.track
   const pitchPercent = (deck.rate - 1) * 100
 
@@ -80,7 +96,7 @@ export function Deck({ deckId, deck, otherDeck, className }: DeckProps) {
                 {track ? track.title : "No track loaded"}
               </p>
               <p className="truncate text-xs text-muted-foreground">
-                {track ? track.artist : "Load one from the library below"}
+                {track?.artist}
               </p>
             </div>
           </div>
@@ -99,6 +115,17 @@ export function Deck({ deckId, deck, otherDeck, className }: DeckProps) {
           </div>
         </div>
 
+        <select
+          aria-label={`Elegir pista para el plato ${deckId}`}
+          aria-busy={pending}
+          className="w-full shrink-0 rounded-md border bg-background px-2 py-1 text-xs"
+          value=""
+          disabled={choices.length === 0}
+          onChange={event => void chooseTrack(event.target.value)}
+        >
+          <option value="" disabled>{pending ? "Cargando pista…" : `Elegir pista para ${deckId}…`}</option>
+          {choices.map(item => <option key={item.id} value={item.id}>{item.title} · {item.artist}</option>)}
+        </select>
         <WaveformZoom deck={deck} className="h-20 shrink-0" />
         <Waveform deck={deck} className="h-7 shrink-0" />
 

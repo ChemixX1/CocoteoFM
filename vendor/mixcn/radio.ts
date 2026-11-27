@@ -21,10 +21,30 @@ export const radio: MixerBridge = {
     return engine.broadcastStream;
   },
   nowPlaying() {
-    const { decks, crossfade } = getEngine();
-    const preferred = crossfade > 0 ? decks.B : decks.A;
-    const other = preferred === decks.A ? decks.B : decks.A;
-    const track = preferred.playing ? preferred.track : other.playing && Math.abs(crossfade) < 1 ? other.track : null;
-    return { title: track?.title || "Mezcla en directo", artist: track?.artist || "Cabina Cocoteo FM" };
+    const engine = getEngine();
+    const { decks } = engine;
+    const a = decks.A;
+    const b = decks.B;
+    const levelA = a.track ? a.audibleLevel : 0;
+    const levelB = b.track ? b.audibleLevel : 0;
+    let track = null as typeof a.track;
+    if (levelA > 0.001 || levelB > 0.001) {
+      if (Math.abs(levelA - levelB) > 0.05) {
+        track = levelB > levelA ? b.track : a.track;
+      } else {
+        track = b.startedAt > a.startedAt ? b.track : a.track;
+      }
+    } else if (a.playing && a.track) {
+      track = a.track;
+    } else if (b.playing && b.track) {
+      track = b.track;
+    }
+    if (!track && engine.activeOneShotMeta) {
+      return engine.activeOneShotMeta;
+    }
+    return {
+      title: track?.title || "Mezcla en directo",
+      artist: track?.artist || "Cabina Cocoteo FM",
+    };
   },
 };

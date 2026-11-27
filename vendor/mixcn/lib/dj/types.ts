@@ -21,10 +21,13 @@ export interface KeyInfo {
   camelot: string
 }
 
+export type TrackKind = "music" | "locucion"
+
 export interface Track {
   id: string
   title: string
   artist: string
+  kind?: TrackKind
   duration: number
   bpm: number | null
   grid: BeatGrid | null
@@ -40,6 +43,7 @@ export interface StoredTrack {
   id: string
   title: string
   artist: string
+  kind?: TrackKind
   duration: number
   bpm: number | null
   grid: BeatGrid | null

@@ -3,15 +3,24 @@ import MediaProtection from "@/components/media-protection";
 import { translations } from "@/lib/i18n";
 import "./globals.css";
 import { siteUrl } from "@/lib/site-url";
+
+const cover = {
+  url: "/art/hero-sunset.png",
+  width: 1672,
+  height: 941,
+  alt: "Atardecer de la portada de Cocoteo FM",
+};
+
 export const metadata: Metadata = {
   ...translations.es.meta,
   metadataBase: new URL(siteUrl),
   alternates: { canonical: "/" },
+  robots: { "max-image-preview": "large" },
   openGraph: {
     ...translations.es.meta, type: "website", locale: "es_LA",
-    siteName: "Cocoteo FM", url: "/", images: [{ url: "/art/station-cover.jpg", alt: "Cocoteo FM" }],
+    siteName: "Cocoteo FM", url: "/", images: [cover],
   },
-  twitter: { card: "summary", ...translations.es.meta, images: ["/art/station-cover.jpg"] },
+  twitter: { card: "summary_large_image", ...translations.es.meta, images: [cover] },
   icons: {
     icon: { url: "/cocoteo-fm-morado.png", type: "image/png", sizes: "64x64" },
   },

@@ -15,7 +15,7 @@ import {
 import { Toaster } from "@/vendor/mixcn/components/ui/sonner"
 import { Deck } from "@/vendor/mixcn/components/dj/deck"
 import { Mixer } from "@/vendor/mixcn/components/dj/mixer"
-import { TrackLibrary } from "@/vendor/mixcn/components/dj/track-library"
+import { TrackLibrary, type LibraryChoice } from "@/vendor/mixcn/components/dj/track-library"
 import { getEngine, type AudioEngine } from "@/vendor/mixcn/lib/dj/audio-engine"
 import { AutoDj } from "@/vendor/mixcn/lib/dj/auto-dj"
 import { computeAutoGain } from "@/vendor/mixcn/lib/dj/autogain"
@@ -24,6 +24,7 @@ import { detectKey } from "@/vendor/mixcn/lib/dj/key"
 import { useRaf } from "@/vendor/mixcn/hooks/use-deck-state"
 
 export function DjStation() {
+  const [choices, setChoices] = React.useState<LibraryChoice[]>([])
   // AudioContext is browser-only; the server snapshot renders a placeholder.
   const engine = React.useSyncExternalStore(
     React.useCallback(() => () => {}, []),
@@ -118,13 +119,13 @@ export function DjStation() {
       </header>
 
       <main className="grid min-h-0 flex-1 gap-3 p-3 lg:grid-cols-[minmax(0,1fr)_clamp(220px,19vw,300px)_minmax(0,1fr)]">
-        <Deck deckId="A" deck={engine.decks.A} otherDeck={engine.decks.B} className="min-h-0" />
+        <Deck deckId="A" deck={engine.decks.A} otherDeck={engine.decks.B} choices={choices} className="min-h-0" />
         <Mixer engine={engine} className="order-first min-h-0 lg:order-none" />
-        <Deck deckId="B" deck={engine.decks.B} otherDeck={engine.decks.A} className="min-h-0" />
+        <Deck deckId="B" deck={engine.decks.B} otherDeck={engine.decks.A} choices={choices} className="min-h-0" />
       </main>
 
       <div className="shrink-0 px-3 pb-3 lg:h-[clamp(220px,28vh,420px)]">
-        <TrackLibrary engine={engine} autoDj={autoDj} className="h-full" />
+        <TrackLibrary engine={engine} autoDj={autoDj} onChoicesChange={setChoices} className="h-full" />
       </div>
 
       <Toaster position="bottom-right" />

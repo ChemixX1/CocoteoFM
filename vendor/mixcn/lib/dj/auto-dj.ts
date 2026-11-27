@@ -19,6 +19,10 @@ export class AutoDj {
   private readonly engine: AudioEngine
   /** Supplies the next track to play; wired up by the library. */
   provider: (() => Promise<Track | null>) | null = null
+
+  setProvider(fn: (() => Promise<Track | null>) | null) {
+    this.provider = fn
+  }
   /** Crossfade length in bars. */
   bars = 8
   /** UI toast hook. */
@@ -30,6 +34,7 @@ export class AutoDj {
   private live: DeckId = "A"
   private timer: ReturnType<typeof setInterval> | null = null
   private preparing = false
+  private generation = 0
   private fade: { from: number; to: number; start: number; duration: number } | null = null
 
   version = 0
@@ -59,6 +64,7 @@ export class AutoDj {
 
   async start(): Promise<boolean> {
     if (this.active) return true
+    const generation = ++this.generation
     const { A, B } = this.engine.decks
 
     let live: DeckId | null = A.playing ? "A" : B.playing ? "B" : null
@@ -67,6 +73,7 @@ export class AutoDj {
       else if (B.track) live = "B"
       else {
         const first = await this.provider?.()
+        if (generation !== this.generation) return false
         if (!first) {
           this.onEvent?.("Auto-DJ needs tracks", "Add some tracks to the library first.")
           return false
@@ -84,11 +91,13 @@ export class AutoDj {
 
     const deck = this.deck(live)
     await this.engine.resume()
+    if (generation !== this.generation) return false
     if (!deck.playing) {
       // Start on the first downbeat when we're at the top of the track.
       if (deck.track?.grid && deck.position < 0.05) deck.seek(deck.track.grid.firstBar)
       await deck.play()
     }
+    if (generation !== this.generation) return false
     this.engine.setCrossfade(live === "A" ? -1 : 1)
 
     this.timer = setInterval(() => void this.tick(), 200)
@@ -98,6 +107,7 @@ export class AutoDj {
   }
 
   stop() {
+    this.generation++
     if (!this.active) return
     this.active = false
     this.phase = "idle"
@@ -164,8 +174,10 @@ export class AutoDj {
   }
 
   private async beginTransition(live: DeckEngine, next: DeckEngine, mixSeconds: number) {
+    const generation = this.generation
     try {
       const track = await this.provider?.()
+      if (generation !== this.generation) return
       if (!track) {
         this.preparing = false
         return
@@ -177,7 +189,7 @@ export class AutoDj {
       // Give the worklet a moment to report fresh frame-stamped positions
       // before phase alignment.
       await new Promise((r) => setTimeout(r, 250))
-      if (!this.active) return
+      if (generation !== this.generation) return
       next.syncTo(live)
       this.phase = "mixing"
       this.fade = {
@@ -192,7 +204,7 @@ export class AutoDj {
       )
       this.emit()
     } catch {
-      this.preparing = false
+      if (generation === this.generation) this.preparing = false
     }
   }
 }

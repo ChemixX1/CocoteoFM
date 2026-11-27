@@ -60,6 +60,9 @@ export class DeckEngine {
   private _playing = false
   private _scratching = false
   private _rate = 1
+  private _fader = 1
+  private _xfade = 1
+  private _startedAt = 0
   private posSeconds = 0
   private posFrame = 0
 
@@ -206,6 +209,22 @@ export class DeckEngine {
     return this._playing
   }
 
+  get faderLevel() {
+    return this._fader
+  }
+
+  get crossfadeGain() {
+    return this._xfade
+  }
+
+  get audibleLevel() {
+    return this._playing ? this._fader * this._xfade : 0
+  }
+
+  get startedAt() {
+    return this._startedAt
+  }
+
   get scratching() {
     return this._scratching
   }
@@ -280,6 +299,7 @@ export class DeckEngine {
     }
     this.post({ t: "play", rate: this._rate })
     this._playing = true
+    this._startedAt = Date.now()
     this.emit()
   }
 
@@ -583,10 +603,12 @@ export class DeckEngine {
   }
 
   setFader(volume: number) {
-    this.fader.gain.setTargetAtTime(volume * volume, this.ctx.currentTime, 0.01)
+    this._fader = volume * volume
+    this.fader.gain.setTargetAtTime(this._fader, this.ctx.currentTime, 0.01)
   }
 
   setCrossfadeGain(gain: number) {
+    this._xfade = gain
     this.xfade.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.01)
   }
 }

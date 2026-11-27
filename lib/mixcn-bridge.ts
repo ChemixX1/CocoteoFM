@@ -2,6 +2,7 @@ export type MixerTrack = {
   id: string;
   title: string;
   artist: string;
+  kind?: "music" | "locucion";
   audio_url: string;
   duration_sec: number;
 };

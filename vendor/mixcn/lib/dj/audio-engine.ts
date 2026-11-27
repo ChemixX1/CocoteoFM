@@ -23,6 +23,10 @@ export class AudioEngine {
   private recorder: MediaRecorder | null = null
   private chunks: Blob[] = []
   recordingStartedAt: number | null = null
+  private oneShotSource: AudioBufferSourceNode | null = null
+  private oneShotGain: GainNode | null = null
+  activeOneShotId: string | null = null
+  activeOneShotMeta: { title: string; artist: string } | null = null
 
   /** Current crossfader position (engine-owned so automation moves the UI). */
   crossfade = 0
@@ -122,6 +126,62 @@ export class AudioEngine {
   // Cocoteo FM broadcasts the same post-limiter stereo bus as the recorder.
   get broadcastStream() {
     return this.recordDest.stream
+  }
+
+  /** Play a locución / jingle one-shot straight into the master broadcast bus. */
+  async playOneShot(
+    id: string,
+    buffer: AudioBuffer,
+    gain = 1,
+    meta?: { title: string; artist: string }
+  ) {
+    await this.resume()
+    this.stopOneShot()
+    const source = this.ctx.createBufferSource()
+    source.buffer = buffer
+    const gainNode = this.ctx.createGain()
+    gainNode.gain.value = Math.min(1.5, Math.max(0.1, gain || 1))
+    source.connect(gainNode)
+    gainNode.connect(this.master)
+    this.oneShotSource = source
+    this.oneShotGain = gainNode
+    this.activeOneShotId = id
+    this.activeOneShotMeta = meta ?? null
+    source.onended = () => {
+      if (this.oneShotSource === source) {
+        this.oneShotSource = null
+        this.oneShotGain?.disconnect()
+        this.oneShotGain = null
+        this.activeOneShotId = null
+        this.activeOneShotMeta = null
+        this.emit()
+      }
+    }
+    source.start()
+    this.emit()
+  }
+
+  stopOneShot() {
+    if (this.oneShotSource) {
+      const src = this.oneShotSource
+      this.oneShotSource = null
+      try {
+        src.onended = null
+        src.stop()
+        src.disconnect()
+      } catch {
+        /* ignore already stopped source */
+      }
+    }
+    if (this.oneShotGain) {
+      this.oneShotGain.disconnect()
+      this.oneShotGain = null
+    }
+    if (this.activeOneShotId !== null || this.activeOneShotMeta !== null) {
+      this.activeOneShotId = null
+      this.activeOneShotMeta = null
+      this.emit()
+    }
   }
 
   startRecording() {
