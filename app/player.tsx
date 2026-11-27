@@ -1,7 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AudioLines,
   Pause,
   Play,
   SkipBack,
@@ -10,6 +9,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import PulseHeart from "@/components/PulseHeart";
+import { useDjAudio, useDjSession } from "./use-dj-live";
 import { type Lang, translations } from "@/lib/i18n";
 
 type TrackKind = "music" | "locucion";
@@ -68,14 +68,18 @@ export default function Player({
     artwork: "",
   });
   const [sampleSelected, setSampleSelected] = useState(false);
-  const sample = sampleSelected || !station.stream;
-  const isPlaylist = !sample && station.mode === "playlist";
-  const [playing, setPlaying] = useState(false),
+  const dj = useDjSession();
+  const djId = sampleSelected ? null : dj?.id ?? null;
+  const hasStation = Boolean(dj || station.stream);
+  const sample = sampleSelected || !hasStation;
+  const isPlaylist = !djId && !sample && station.mode === "playlist";
+  const [wantsPlayback, setWantsPlayback] = useState(false);
+  const [regularPlaying, setPlaying] = useState(false),
     [waiting, setWaiting] = useState(false),
     [liked, setLiked] = useState(false),
     [likeCount, setLikeCount] = useState(1200),
     [errorKey, setErrorKey] = useState<
-      "" | "connect" | "sample" | "streamLost"
+      "" | "sample" | "streamLost"
     >("");
   const likeTouched = useRef(false);
   const likeSyncLockUntil = useRef(0);
@@ -93,10 +97,20 @@ export default function Player({
     smoothed = useRef<Float32Array>(new Float32Array(256));
   const context = useRef<AudioContext | null>(null),
     analyser = useRef<AnalyserNode | null>(null);
+  const djPlaying = useDjAudio(wantsPlayback ? djId : null, context, analyser, muted ? 0 : volume / 100);
+  const playing = djId ? djPlaying : regularPlaying;
+  const previousDj = useRef<string | null>(null);
 
   useEffect(() => {
     stationRef.current = station;
   }, [station]);
+
+  const selectedSource = sample ? "/audio/atardecer.wav" : station.stream;
+  useEffect(() => {
+    const el = audio.current;
+    // Setting src a second time aborts play() when React renders a track switch.
+    if (el && !djId && selectedSource && el.getAttribute("src") !== selectedSource) el.src = selectedSource;
+  }, [selectedSource, djId]);
 
   const fetchStation = useCallback(async (): Promise<StationState | null> => {
     try {
@@ -191,10 +205,16 @@ export default function Player({
       const seek = fresh.mode === "playlist" ? (fresh.offsetSec ?? 0) : null;
       await playUrlAtOffset(fresh.stream, seek);
     } catch {
-      setErrorKey("connect");
       setWaiting(false);
     }
   }, [fetchStation, playUrlAtOffset]);
+
+  useEffect(() => {
+    const wasLive = previousDj.current;
+    previousDj.current = djId;
+    if (djId) audio.current?.pause();
+    else if (wasLive && wantsPlayback && !sampleSelected) void syncAndPlayLive();
+  }, [djId, wantsPlayback, sampleSelected, syncAndPlayLive]);
 
   const advancePlaylistTrack = useCallback(async () => {
     const current = stationRef.current;
@@ -457,18 +477,24 @@ export default function Player({
   async function toggle() {
     const el = audio.current;
     if (!el) return;
-    if (!el.paused) {
+    if ((djId && wantsPlayback) || (!djId && !el.paused)) {
+      setWantsPlayback(false);
       el.pause();
       return;
     }
-    setSampleSelected(sample);
     setErrorKey("");
     setWaiting(true);
     try {
       ensureAudioContext();
       await context.current?.resume();
+      setWantsPlayback(true);
+      if (djId) return;
 
-      if (sample) {
+      if (!sampleSelected && !station.stream) {
+        await syncAndPlayLive();
+        return;
+      }
+      if (sampleSelected) {
         await playUrlAtOffset("/audio/atardecer.wav", null);
         return;
       }
@@ -496,7 +522,7 @@ export default function Player({
       if (el.error || !el.getAttribute("src")) el.load();
       await el.play();
     } catch {
-      setErrorKey("connect");
+      setWantsPlayback(false);
       setWaiting(false);
     }
   }
@@ -507,24 +533,13 @@ export default function Player({
       ? t.listenSample
       : t.listenLive;
 
-  const coverSrc = (!sample && station.artwork) || "/art/station-cover.jpg";
+  const coverSrc = (!sample && !djId && station.artwork) || "/art/station-cover.jpg";
   const errorMessage =
-    errorKey === "connect"
-      ? t.connectError
-      : errorKey === "sample"
+    errorKey === "sample"
         ? t.sampleError
         : errorKey === "streamLost"
           ? t.streamLostError
           : "";
-
-  const showTrackLabel = waiting || !sample;
-  const trackBadgeText = waiting
-    ? t.loading
-    : !sample && station.kind === "locucion"
-      ? t.locucion
-      : playing
-        ? t.live
-        : t.station;
 
   return (
     <section
@@ -533,16 +548,8 @@ export default function Player({
       aria-label={t.sectionAria}
     >
       <div className="track-floating">
-        <span
-          className="micro track-label"
-          data-visible={showTrackLabel || undefined}
-          aria-hidden={!showTrackLabel || undefined}
-        >
-          <AudioLines size={13} />
-          {trackBadgeText}
-        </span>
-        <h2>{sample ? t.sampleTitle : station.title || t.defaultTitle}</h2>
-        <p>{sample ? t.sampleArtist : station.artist || t.defaultArtist}</p>
+        <h2>{sample ? t.sampleTitle : dj?.title || station.title || t.defaultTitle}</h2>
+        <p>{sample ? t.sampleArtist : dj?.artist || station.artist || t.defaultArtist}</p>
       </div>
 
       <div className="player-stage">
@@ -578,28 +585,29 @@ export default function Player({
             type="button"
             className="transport-live"
             aria-label={
-              station.stream
+              hasStation
                 ? sample
                   ? t.switchToLive
                   : t.switchToSample
                 : t.liveBroadcast
             }
             title={
-              station.stream
+              hasStation
                 ? sample
                   ? t.switchToLive
                   : t.switchToSample
                 : t.liveBroadcast
             }
             onClick={() => {
-              if (station.stream) {
+              if (hasStation) {
                 const wasPlaying = Boolean(audio.current && !audio.current.paused);
                 audio.current?.pause();
                 setErrorKey("");
                 setWaiting(false);
                 const nextSample = !sample;
+                if (nextSample) setWantsPlayback(false);
                 setSampleSelected(nextSample);
-                if (!nextSample && wasPlaying) {
+                if (!nextSample && wasPlaying && !dj) {
                   void syncAndPlayLive();
                 }
               } else if (audio.current) {
@@ -618,6 +626,7 @@ export default function Player({
             title={t.previousRestart}
             onClick={() => {
               if (!audio.current) return;
+              if (djId) return;
               if (isPlaylist && playingRef.current) {
                 void syncAndPlayLive();
               } else {
@@ -634,6 +643,7 @@ export default function Player({
           className="play-button"
           onClick={toggle}
           aria-label={action}
+          aria-busy={djId ? wantsPlayback && !djPlaying : waiting}
           title={action}
         >
           {playing ? (
@@ -651,7 +661,7 @@ export default function Player({
             title={t.next}
             onClick={() => {
               const el = audio.current;
-              if (!el) return;
+              if (!el || djId) return;
               if (sample && Number.isFinite(el.duration) && el.duration > 0) {
                 el.currentTime = (el.currentTime + 12) % el.duration;
               } else if (isPlaylist) {
@@ -749,7 +759,7 @@ export default function Player({
         />
       </div>
 
-      {errorMessage && (
+      {!djId && errorMessage && (
         <p className="error" role="alert">
           {errorMessage}
         </p>
@@ -757,7 +767,6 @@ export default function Player({
 
       <audio
         ref={audio}
-        src={sample ? "/audio/atardecer.wav" : station.stream}
         preload="none"
         crossOrigin="anonymous"
         onLoadedMetadata={() => {

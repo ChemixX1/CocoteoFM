@@ -225,13 +225,6 @@ p {
   border-radius: 9px;
   object-fit: cover;
 }
-.track-label {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  color: var(--rose);
-  font-size: 9px;
-}
 .track h2 {
   font-size: 25px;
   letter-spacing: -1px;
@@ -270,7 +263,6 @@ p {
 .play-button svg:has(polygon) {
   margin-left: 2px;
 }
-.play-button:enabled:hover,
 .send-button:enabled:hover {
   filter: brightness(1.1);
   transform: translateY(-1px);
@@ -997,6 +989,8 @@ p {
   }
 }
 .hero-location {
+  position: relative;
+  top: -8px;
   width: min(100%, 540px);
   justify-content: center;
   font-family: "Silkscreen", monospace;
@@ -1027,20 +1021,6 @@ p {
   gap: 2px;
   margin-bottom: 10px;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
-}
-.track-floating .track-label {
-  min-height: 15px;
-  justify-content: center;
-  color: #ffd1e2;
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition: opacity 0.16s ease;
-}
-.track-floating .track-label[data-visible="true"] {
-  opacity: 1;
-  visibility: visible;
 }
 .track-floating h2 {
   font-size: clamp(20px, 2vw, 26px);
@@ -1398,12 +1378,38 @@ p {
 .player .play-button svg:has(polygon) {
   margin-left: 2px;
 }
-.transport-aux:hover,
-.transport-step:hover,
-.player .play-button:hover {
+.transport-aux:hover {
   color: #ffffff;
   transform: scale(1.08);
   filter: drop-shadow(0 0 10px rgba(255, 142, 72, 0.6));
+}
+@media (hover: hover) and (pointer: fine) {
+  .transport-step:hover,
+  .player .play-button:hover {
+    color: #fff0de;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .transport-step svg,
+  .play-button svg {
+    transition: transform 160ms ease-out;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .transport-side-left .transport-step:hover svg {
+      transform: translateX(-1.5px);
+    }
+    .transport-side-right .transport-step:hover svg {
+      transform: translateX(1.5px);
+    }
+    .play-button:hover svg {
+      transform: scale(1.04);
+    }
+  }
+  .transport .transport-step:active svg,
+  .transport .play-button:active svg {
+    transform: scale(0.96);
+    transition-duration: 80ms;
+  }
 }
 .volume-minimal {
   margin-top: 14px;

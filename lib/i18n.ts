@@ -1,14 +1,14 @@
 export type Lang = "es" | "en";
 
 const stationDescription = {
-  es: "Disfruta de la mejor radio de GTA VI en vivo con los éxitos de la música latina y pide tu canción favorita en Cocoteo FM.",
-  en: "Enjoy the best GTA VI radio live with Latin hits and request your favorite song on Cocoteo FM.",
+  es: "Escucha Cocoteo FM en vivo, la radio online de música latina inspirada en GTA 6. Descubre qué canción está sonando y pide tu tema favorito en el chat.",
+  en: "Listen live to Cocoteo FM, a Latin music radio station inspired by GTA 6. See what’s playing and request your favorite song in the chat.",
 } as const;
 
 export const translations = {
   es: {
     meta: {
-      title: "Cocoteo FM | La radio oficial de GTA VI",
+      title: "Cocoteo FM en vivo | Radio latina de GTA 6 (GTA VI)",
       description: stationDescription.es,
     },
     nav: {
@@ -26,8 +26,8 @@ export const translations = {
     },
     hero: {
       location: "UBICADOS EN LEONIDA",
-      stationStrong: "Cocoteo FM la radio oficial de GTA VI",
-      stationBody: stationDescription.es,
+      stationStrong: "Cocoteo FM en vivo.",
+      stationBody: "Una radio de fans inspirada en Grand Theft Auto VI. Sintoniza la música latina de Vice City, descubre qué está sonando y pide tu canción en el chat.",
     },
     player: {
       sectionAria: "Reproductor de Cocoteo FM",
@@ -55,7 +55,6 @@ export const translations = {
       unmute: "Activar sonido",
       mute: "Silenciar",
       volume: "Volumen",
-      connectError: "No se pudo conectar. Vuelve a intentar.",
       sampleError: "No se pudo cargar la muestra.",
       streamLostError: "Se perdió la señal. Pulsa reproducir para reconectar.",
     },
@@ -186,7 +185,7 @@ export const translations = {
   },
   en: {
     meta: {
-      title: "Cocoteo FM | The Official GTA VI Radio Station",
+      title: "Cocoteo FM Live | GTA 6 (GTA VI) Latin Radio",
       description: stationDescription.en,
     },
     nav: {
@@ -204,8 +203,8 @@ export const translations = {
     },
     hero: {
       location: "LOCATED IN LEONIDA",
-      stationStrong: "Cocoteo FM the official GTA VI radio",
-      stationBody: stationDescription.en,
+      stationStrong: "Cocoteo FM live.",
+      stationBody: "A fan radio station inspired by Grand Theft Auto VI. Tune in to the Latin sounds of Vice City, see what’s playing and request a song in the chat.",
     },
     player: {
       sectionAria: "Cocoteo FM player",
@@ -233,7 +232,6 @@ export const translations = {
       unmute: "Unmute",
       mute: "Mute",
       volume: "Volume",
-      connectError: "Could not connect. Please try again.",
       sampleError: "Could not load sample.",
       streamLostError: "Signal lost. Press play to reconnect.",
     },

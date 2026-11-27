@@ -6,6 +6,7 @@ import Player from "./player";
 import Chat from "./chat";
 import { useRoom } from "./use-room";
 import { type Lang, translations } from "@/lib/i18n";
+import { siteUrl } from "@/lib/site-url";
 
 const gta = "https://www.rockstargames.com/VI";
 export default function Home() {
@@ -72,6 +73,11 @@ export default function Home() {
 
   return (
     <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({
+        "@context": "https://schema.org", "@type": "WebSite", name: "Cocoteo FM",
+        alternateName: "Cocoteo FM Radio", url: siteUrl + "/", inLanguage: "es",
+        description: translations.es.meta.description,
+      }) }} />
       <header className="site-header">
         <div className="wrap header-inner">
           <div className="header-brand">

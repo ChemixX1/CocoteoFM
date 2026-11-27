@@ -1,0 +1,4 @@
+MixCN 0.1.23, https://github.com/melromyeah/MixCN
+Upstream revision b347d3c426d78f6bff511767d107dd8eb6782c6a, Apache License 2.0.
+Cocoteo FM adapted the library for remote tracks, exposed the stereo master,
+and packaged the console with local styles and fonts. License in LICENSE.

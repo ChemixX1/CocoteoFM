@@ -24,6 +24,7 @@ import type {
   TrackKind,
 } from "@/lib/radio-schedule";
 import "./cabina.css";
+import DjConsole, { type SongRequest } from "./dj-console";
 
 type StorageTarget = {
   supabaseUrl: string;
@@ -32,6 +33,7 @@ type StorageTarget = {
 };
 
 type ManagePayload = {
+  requests?: SongRequest[];
   tracks: StationTrack[];
   schedule: StationSchedule;
   nowPlaying: StationPlaylistNowPlaying | null;
@@ -145,6 +147,7 @@ export default function CabinaPage() {
   const [notice, setNotice] = useState("");
 
   const [tracks, setTracks] = useState<StationTrack[]>([]);
+  const [requests,setRequests] = useState<SongRequest[]>([]);
   const [schedule, setSchedule] = useState<StationSchedule>({
     station: "cocoteo-fm",
     locucion_every: 3,
@@ -180,6 +183,13 @@ export default function CabinaPage() {
   const [listFilter, setListFilter] = useState<"all" | TrackKind>("all");
   const [busyTrackId, setBusyTrackId] = useState<string | null>(null);
 
+  const syncNowPlaying = useCallback((next: StationPlaylistNowPlaying | null) => {
+    const now = Date.now();
+    setNowPlaying(next);
+    setFetchedAtMs(now);
+    setTickNowMs(now);
+  }, []);
+
   const loadState = useCallback(async (pw: string, silent = false) => {
     if (!silent) {
       setLoading(true);
@@ -200,12 +210,10 @@ export default function CabinaPage() {
         throw new Error(data?.error || "No se pudo abrir la cabina.");
       }
       setTracks(data.tracks || []);
+      setRequests(data.requests ?? []);
       setSchedule(data.schedule);
       setLocucionEveryDraft(data.schedule.locucion_every);
-      setNowPlaying(data.nowPlaying);
-      const now = Date.now();
-      setFetchedAtMs(now);
-      setTickNowMs(now);
+      syncNowPlaying(data.nowPlaying);
       setStorage(data.storage);
       setHasLiveStream(Boolean(data.hasLiveStream));
       setPassword(pw);
@@ -220,7 +228,7 @@ export default function CabinaPage() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [syncNowPlaying]);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
@@ -403,10 +411,7 @@ export default function CabinaPage() {
       }
       setTracks(data.tracks || []);
       setSchedule(data.schedule);
-      setNowPlaying(data.nowPlaying);
-      const now = Date.now();
-      setFetchedAtMs(now);
-      setTickNowMs(now);
+      syncNowPlaying(data.nowPlaying);
 
       setTitle("");
       setArtist(kind === "locucion" ? "Cabina Cocoteo FM" : "");
@@ -452,10 +457,7 @@ export default function CabinaPage() {
       }
       setTracks(data.tracks || []);
       setSchedule(data.schedule);
-      setNowPlaying(data.nowPlaying);
-      const now = Date.now();
-      setFetchedAtMs(now);
-      setTickNowMs(now);
+      syncNowPlaying(data.nowPlaying);
       setNotice(
         resetEpoch
           ? "Ciclo reiniciado desde la primera pista."
@@ -488,10 +490,7 @@ export default function CabinaPage() {
         throw new Error(data?.error || "No se pudo actualizar la pista.");
       }
       setTracks(data.tracks || []);
-      setNowPlaying(data.nowPlaying);
-      const now = Date.now();
-      setFetchedAtMs(now);
-      setTickNowMs(now);
+      syncNowPlaying(data.nowPlaying);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error al actualizar.");
     } finally {
@@ -529,10 +528,7 @@ export default function CabinaPage() {
         throw new Error(data?.error || "No se pudo reordenar.");
       }
       setTracks(data.tracks || []);
-      setNowPlaying(data.nowPlaying);
-      const now = Date.now();
-      setFetchedAtMs(now);
-      setTickNowMs(now);
+      syncNowPlaying(data.nowPlaying);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error al reordenar.");
     } finally {
@@ -565,10 +561,7 @@ export default function CabinaPage() {
         throw new Error(data?.error || "No se pudo eliminar la pista.");
       }
       setTracks(data.tracks || []);
-      setNowPlaying(data.nowPlaying);
-      const now = Date.now();
-      setFetchedAtMs(now);
-      setTickNowMs(now);
+      syncNowPlaying(data.nowPlaying);
       setNotice(`Pista "${track.title}" eliminada.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error al eliminar.");
@@ -612,7 +605,7 @@ export default function CabinaPage() {
               />
             </div>
             <div className="cabina-inline-row" style={{ justifyContent: "space-between" }}>
-              <Link className="cabina-link" href="/">
+              <Link className="cabina-link" href={process.env.NEXT_PUBLIC_RADIO_HOME || "/"}>
                 <ArrowLeft size={15} /> Volver a la radio
               </Link>
               <button
@@ -643,7 +636,7 @@ export default function CabinaPage() {
             </div>
           </div>
           <div className="cabina-header-actions">
-            <Link className="cabina-link" href="/">
+            <Link className="cabina-link" href={process.env.NEXT_PUBLIC_RADIO_HOME || "/"}>
               <ArrowLeft size={15} /> Radio en vivo
             </Link>
             <a
@@ -689,10 +682,11 @@ export default function CabinaPage() {
           </div>
         )}
 
+        <DjConsole tracks={tracks} requests={requests} password={password} />
         <div className="cabina-grid-2">
           <section className="cabina-card">
             <h2>
-              <Radio size={18} /> Al aire ahora (sincronizado)
+              <Radio size={18} /> Programación automática
             </h2>
             {nowPlaying ? (
               <>

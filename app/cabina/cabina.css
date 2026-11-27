@@ -30,6 +30,31 @@
   backdrop-filter: blur(10px);
 }
 
+.dj-console {
+  width: min(1440px, calc(100vw - 36px));
+  align-self: center;
+}
+.dj-console-toolbar, .dj-requests {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.dj-console-toolbar { justify-content: space-between; }
+.dj-console-toolbar h2 { margin: 0; }
+.dj-console iframe {
+  display: block;
+  width: 100%;
+  height: clamp(720px, 86vh, 1000px);
+  margin: 14px 0;
+  border: 0;
+  background: #111;
+}
+.dj-console iframe:fullscreen { height: 100%; margin: 0; }
+.dj-requests { align-items: end; }
+.dj-requests label { flex: 1 1 230px; min-width: 0; }
+.dj-requests select { width: 100%; }
+
 .cabina-brand {
   display: flex;
   align-items: center;

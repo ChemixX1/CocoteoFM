@@ -345,6 +345,20 @@ async function sbPruneMessages(creds: SupabaseCredentials, kind: "chat" | "reque
   }
 }
 
+export async function storeListSongRequests() {
+  const creds = getSupabaseCredentials();
+  const fields = "id,alias,body,artist";
+  if (creds) {
+    const rows = await sbRest<Pick<StoredMessage,"id"|"alias"|"body"|"artist">[]>(
+      creds, `messages?kind=eq.request&select=${fields}&order=id.desc&limit=${MAX_MESSAGES}`,
+    );
+    return rows.reverse();
+  }
+  await ensureLocalSqlSchema();
+  const [rows] = await radioBatch([[`SELECT ${fields} FROM messages WHERE kind='request' ORDER BY id DESC LIMIT ${MAX_MESSAGES}`]], "read");
+  return [...rows].reverse();
+}
+
 export async function storeSnapshot() {
   const cutoff = Date.now() - 45000;
   const creds = getSupabaseCredentials();

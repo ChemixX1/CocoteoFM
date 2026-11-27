@@ -1,4 +1,5 @@
 import { storeSnapshot } from "./supabase-store";
+import { boothUrl } from "./site-url";
 
 export const uidPattern =
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -36,7 +37,9 @@ export function json(
 
 export function sameOrigin(req: Request) {
   const origin = req.headers.get("Origin");
-  return !origin || origin === new URL(req.url).origin;
+  const url = new URL(req.url);
+  return !origin || origin === url.origin ||
+    (origin === boothUrl && (url.pathname.startsWith("/api/station/") || url.pathname.startsWith("/api/payments/")));
 }
 
 export async function snapshot() {

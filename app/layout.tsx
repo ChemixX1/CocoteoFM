@@ -2,23 +2,16 @@ import type { Metadata } from "next";
 import MediaProtection from "@/components/media-protection";
 import { translations } from "@/lib/i18n";
 import "./globals.css";
+import { siteUrl } from "@/lib/site-url";
 export const metadata: Metadata = {
   ...translations.es.meta,
-  keywords: [
-    "Cocoteo FM",
-    "Mejor radio de GTA VI",
-    "Radio Cocoteo",
-    "Cocoteo Radio",
-    "Coteo FM",
-    "Radio Coteo en vivo",
-    "Cocoteo FM en vivo",
-    "Radio Cocoteo en directo",
-    "Radio GTA VI",
-    "Radio GTA VI en vivo",
-    "Radio GTA 6",
-    "Radio Vice City",
-    "Radio Leonida",
-  ],
+  metadataBase: new URL(siteUrl),
+  alternates: { canonical: "/" },
+  openGraph: {
+    ...translations.es.meta, type: "website", locale: "es_LA",
+    siteName: "Cocoteo FM", url: "/", images: [{ url: "/art/station-cover.jpg", alt: "Cocoteo FM" }],
+  },
+  twitter: { card: "summary", ...translations.es.meta, images: ["/art/station-cover.jpg"] },
   icons: {
     icon: { url: "/cocoteo-fm-morado.png", type: "image/png", sizes: "64x64" },
   },

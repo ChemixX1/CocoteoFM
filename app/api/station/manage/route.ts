@@ -1,5 +1,4 @@
-import { Buffer } from "node:buffer";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { authorizeCabina, privateHeaders } from "@/lib/cabina-auth";
 import { z } from "zod";
 import { stationConfig } from "#radio-runtime";
 import {
@@ -14,55 +13,13 @@ import {
   storeGetAudioStorageConfig,
   storeGetStationSchedule,
   storeListStationTracks,
+  storeListSongRequests,
   storeReorderStationTracks,
   storeUpdateStationSchedule,
   storeUpdateStationTrack,
 } from "@/lib/supabase-store";
 
 export const dynamic = "force-dynamic";
-
-const privateHeaders = {
-  "Cache-Control": "private, no-store",
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer",
-};
-
-function getCabinPassword(): string {
-  const runtimeEnv = (stationConfig || {}) as Record<string, string | undefined>;
-  const nodeEnv =
-    typeof process !== "undefined" && process.env
-      ? (process.env as Record<string, string | undefined>)
-      : {};
-  return (
-    runtimeEnv.CABINA_PASSWORD ||
-    runtimeEnv.PAYMENT_REVIEW_PASSWORD ||
-    nodeEnv.CABINA_PASSWORD ||
-    nodeEnv.PAYMENT_REVIEW_PASSWORD ||
-    ""
-  ).trim();
-}
-
-function authorize(req: Request): Response | null {
-  const password = getCabinPassword();
-  if (!password) {
-    return json(
-      { error: "Falta configurar PAYMENT_REVIEW_PASSWORD o CABINA_PASSWORD." },
-      503,
-      privateHeaders,
-    );
-  }
-  const authHeader = (req.headers.get("authorization") || "").trim();
-  const hash = (value: string) => createHash("sha256").update(value).digest();
-  const expectedBearer = "Bearer " + password;
-  const expectedBasic =
-    "Basic " + Buffer.from("cabina:" + password).toString("base64");
-  const isBearerValid = timingSafeEqual(hash(authHeader), hash(expectedBearer));
-  const isBasicValid = timingSafeEqual(hash(authHeader), hash(expectedBasic));
-  if (!isBearerValid && !isBasicValid) {
-    return json({ error: "Contraseña de cabina incorrecta." }, 401, privateHeaders);
-  }
-  return null;
-}
 
 const createTrackSchema = z.object({
   title: z.string().trim().min(1).max(120),
@@ -98,12 +55,13 @@ const patchReorderSchema = z.object({
 });
 
 export async function GET(req: Request) {
-  const denied = authorize(req);
+  const denied = authorizeCabina(req);
   if (denied) return denied;
 
-  const [tracks, schedule] = await Promise.all([
+  const [tracks, schedule, requests] = await Promise.all([
     storeListStationTracks(),
     storeGetStationSchedule(),
+    storeListSongRequests(),
   ]);
   const nowPlaying = computeNowPlaying(tracks, schedule, Date.now());
   const storage = storeGetAudioStorageConfig();
@@ -115,6 +73,7 @@ export async function GET(req: Request) {
   return json(
     {
       tracks,
+      requests,
       schedule,
       nowPlaying,
       storage,
@@ -126,7 +85,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const denied = authorize(req);
+  const denied = authorizeCabina(req);
   if (denied) return denied;
   if (!sameOrigin(req)) return json({ error: "Origen no permitido." }, 403, privateHeaders);
 
@@ -182,7 +141,7 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  const denied = authorize(req);
+  const denied = authorizeCabina(req);
   if (denied) return denied;
   if (!sameOrigin(req)) return json({ error: "Origen no permitido." }, 403, privateHeaders);
 
@@ -251,7 +210,7 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const denied = authorize(req);
+  const denied = authorizeCabina(req);
   if (denied) return denied;
   if (!sameOrigin(req)) return json({ error: "Origen no permitido." }, 403, privateHeaders);
 
