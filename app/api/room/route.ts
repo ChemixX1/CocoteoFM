@@ -1,24 +1,31 @@
-import { snapshot, visitorId } from "@/lib/radio-server";
+import { snapshotFrame, visitorId } from "@/lib/radio-server";
 export const dynamic = "force-dynamic";
+
+const encoder = new TextEncoder();
+
 export async function GET(request: Request) {
   if (!visitorId(request)) return new Response(null, { status: 401 });
-  const encoder = new TextEncoder();
   let cancelled = false;
+  const initialLastId =
+    request.headers.get("Last-Event-ID") ||
+    new URL(request.url).searchParams.get("last");
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
-      let previous = "";
+      let previous = initialLastId;
       try {
-        controller.enqueue(encoder.encode("retry: 1500\n\n"));
-        for (let i = 0; i < 18 && !cancelled && !request.signal.aborted; i++) {
-          const next = JSON.stringify(await snapshot());
+        controller.enqueue(encoder.encode("retry: 2000\n\n"));
+        for (let i = 0; i < 22 && !cancelled && !request.signal.aborted; i++) {
+          const next = await snapshotFrame();
           if (cancelled || request.signal.aborted) break;
-          controller.enqueue(
-            encoder.encode(
-              next === previous ? ": heartbeat\n\n" : "data: " + next + "\n\n",
-            ),
-          );
-          previous = next;
-          await new Promise((resolve) => setTimeout(resolve, 1500));
+          if (next.id !== previous) {
+            controller.enqueue(
+              encoder.encode("id: " + next.id + "\ndata: " + next.text + "\n\n"),
+            );
+            previous = next.id;
+          } else if (i === 0 || i % 6 === 0) {
+            controller.enqueue(encoder.encode(": heartbeat\n\n"));
+          }
+          await new Promise((resolve) => setTimeout(resolve, 2000));
         }
       } finally {
         if (!cancelled) controller.close();

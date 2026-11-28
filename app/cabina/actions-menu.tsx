@@ -65,7 +65,7 @@ export default function CabinaActionsMenu({ frame, loading, onRefresh, broadcast
         data-visible={menu.visible} onCancel={event => { event.preventDefault(); menu.closeMenu(); }}>
         <header className={`wrap header-inner ${styles.header}`}>
           <div className="header-brand">
-            <img className="gta-logo" src="/art/gta-vi.png" alt="Grand Theft Auto VI" draggable={false} />
+            <img className="gta-logo" src="/art/gta-vi.webp" width={320} height={214} decoding="async" alt="Grand Theft Auto VI" draggable={false} />
             <span className="brand-divider" aria-hidden="true" />
             <span className="nav-brand-logo">
               <img className="cocoteo-logo" src="/art/cocoteo_fm_arqueado.svg" alt="Cocoteo FM" draggable={false} />

@@ -41,6 +41,28 @@ export async function readDjState(): Promise<Snapshot> {
   return snapshot;
 }
 
+export type PublicDjLive = { id: string; title: string; artist: string } | null;
+
+let cachedPublicDj: { value: PublicDjLive; at: number } | null = null;
+let inflightPublicDj: Promise<PublicDjLive> | null = null;
+
+export async function readPublicDjLive(): Promise<PublicDjLive> {
+  const now = Date.now();
+  if (cachedPublicDj && now - cachedPublicDj.at < 2000) return cachedPublicDj.value;
+  if (inflightPublicDj) return inflightPublicDj;
+  inflightPublicDj = readDjState()
+    .then(({ live }) => {
+      const value = live ? { id: live.id, title: live.title, artist: live.artist } : null;
+      cachedPublicDj = { value, at: Date.now() };
+      return value;
+    })
+    .catch(() => null)
+    .finally(() => {
+      inflightPublicDj = null;
+    });
+  return inflightPublicDj;
+}
+
 export async function saveDjState(revision:number, live:Broadcast|null) {
   const store = sharedStore();
   const next = {revision: revision+1, live};
@@ -48,10 +70,21 @@ export async function saveDjState(revision:number, live:Broadcast|null) {
     const current = getLocal();
     if (revision !== current.revision) return false;
     globalStore.__cocoteoDjLocal = next;
+    cachedPublicDj = {
+      value: live ? { id: live.id, title: live.title, artist: live.artist } : null,
+      at: Date.now(),
+    };
     return true;
   }
   store.url.searchParams.set("revision","eq."+revision);
   const res = await fetch(store.url, {method:"PATCH",headers:store.headers,body:JSON.stringify(next),cache:"no-store"});
   if (!res.ok) throw new Error("No se pudo guardar el estado de emisión.");
-  return (await res.json() as Snapshot[]).length === 1;
+  const ok = (await res.json() as Snapshot[]).length === 1;
+  if (ok) {
+    cachedPublicDj = {
+      value: live ? { id: live.id, title: live.title, artist: live.artist } : null,
+      at: Date.now(),
+    };
+  }
+  return ok;
 }

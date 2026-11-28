@@ -1,10 +1,8 @@
 import { stationConfig } from "#radio-runtime";
+import { readPublicDjLive } from "@/lib/dj-session-store";
 import { computeNowPlaying } from "@/lib/radio-schedule";
 import { json } from "@/lib/radio-server";
-import {
-  storeGetStationSchedule,
-  storeListStationTracks,
-} from "@/lib/supabase-store";
+import { storeGetStationPlaylistState } from "@/lib/supabase-store";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +17,7 @@ function publicUrl(value: unknown) {
 }
 
 export async function GET() {
+  const livePromise = readPublicDjLive();
   const stream = publicUrl(stationConfig.RADIO_STREAM_URL);
   if (stream) {
     let title = "",
@@ -42,27 +41,38 @@ export async function GET() {
         /* Preserve streaming when the metadata service is unavailable. */
       }
     }
-    return json({ mode: "stream", stream, title, artist, artwork });
+    const live = await livePromise;
+    return json({ mode: "stream", stream, title, artist, artwork, live });
   }
 
   try {
-    const [tracks, schedule] = await Promise.all([
-      storeListStationTracks({ activeOnly: true }),
-      storeGetStationSchedule(),
+    const [{ tracks, schedule }, live] = await Promise.all([
+      storeGetStationPlaylistState(),
+      livePromise,
     ]);
     const nowPlaying = computeNowPlaying(tracks, schedule, Date.now());
     if (nowPlaying) {
-      return json(nowPlaying);
+      return json({ ...nowPlaying, live });
     }
+    return json({
+      mode: "sample",
+      stream: "",
+      title: "",
+      artist: "",
+      artwork: "",
+      live,
+    });
   } catch (err) {
     console.error("[api/station] playlist load error:", err);
   }
 
+  const live = await livePromise;
   return json({
     mode: "sample",
     stream: "",
     title: "",
     artist: "",
     artwork: "",
+    live,
   });
 }

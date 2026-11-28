@@ -1,20 +1,25 @@
 "use client";
-import Image from "next/image";
-import { useCallback, useEffect, useRef, useState } from "react";
+/* eslint-disable @next/next/no-img-element */
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Music2 } from "lucide-react";
-import RequestPayment from "./request-payment";
 import type { Payment, PaymentMethod as PaymentMethodId } from "@/lib/payment";
-import type { useRoom } from "./use-room";
+import type { Message, useRoom } from "./use-room";
 import { type Lang, localizeChatError, translations } from "@/lib/i18n";
 
+const RequestPayment = lazy(() => import("./request-payment"));
+
 const characterProfiles = [
-  { id: "perfil-1", index: 1, image: "/art/profiles/perfil-1.png", position: "42% 18%" },
-  { id: "perfil-2", index: 2, image: "/art/profiles/perfil-2.png", position: "50% 18%" },
-  { id: "perfil-3", index: 3, image: "/art/profiles/perfil-3.png", position: "42% 20%" },
-  { id: "perfil-4", index: 4, image: "/art/profiles/perfil-4.png", position: "48% 20%" },
+  { id: "perfil-1", index: 1, image: "/art/profiles/perfil-1.webp", position: "42% 18%" },
+  { id: "perfil-2", index: 2, image: "/art/profiles/perfil-2.webp", position: "50% 18%" },
+  { id: "perfil-3", index: 3, image: "/art/profiles/perfil-3.webp", position: "42% 20%" },
+  { id: "perfil-4", index: 4, image: "/art/profiles/perfil-4.webp", position: "48% 20%" },
 ] as const;
 
 type CharacterId = (typeof characterProfiles)[number]["id"];
+
+const characterById = new Map<string, (typeof characterProfiles)[number]>(
+  characterProfiles.map((c) => [c.id, c]),
+);
 
 const quickReactions = [
   { id: "rose", payload: "🌹🌹🌹" },
@@ -30,131 +35,45 @@ const storageKey = "cocoteo.payment";
 function PaymentLogo({ id }: { id: PaymentMethodId }) {
   if (id === "paypal") {
     return (
-      <svg
-        className="payment-logo-paypal"
-        viewBox="0 0 124 31"
-        fill="none"
-        aria-hidden="true"
-      >
-        <path
-          fill="#FFFFFF"
-          d="M46.211,6.749h-6.839c-0.468,0-0.866,0.34-0.939,0.802l-2.766,17.537c-0.055,0.346,0.213,0.658,0.564,0.658h3.265c0.468,0,0.866-0.34,0.939-0.803l0.746-4.73c0.072-0.463,0.471-0.803,0.938-0.803h2.165c4.505,0,7.105-2.18,7.784-6.5c0.306-1.89,0.013-3.375-0.872-4.415C50.224,7.353,48.5,6.749,46.211,6.749z M47,13.154c-0.374,2.454-2.249,2.454-4.062,2.454h-1.032l0.724-4.583c0.043-0.277,0.283-0.481,0.563-0.481h0.473c1.235,0,2.4,0,3.002,0.704C47.027,11.668,47.137,12.292,47,13.154z"
-        />
-        <path
-          fill="#FFFFFF"
-          d="M66.654,13.075h-3.275c-0.279,0-0.52,0.204-0.563,0.481l-0.145,0.916l-0.229-0.332c-0.709-1.029-2.29-1.373-3.868-1.373c-3.619,0-6.71,2.741-7.312,6.586c-0.313,1.918,0.132,3.752,1.22,5.031c0.998,1.176,2.426,1.666,4.125,1.666c2.916,0,4.533-1.875,4.533-1.875l-0.146,0.91c-0.055,0.348,0.213,0.66,0.562,0.66h2.95c0.469,0,0.865-0.34,0.939-0.803l1.77-11.209C67.271,13.388,67.004,13.075,66.654,13.075z M62.089,19.449c-0.316,1.871-1.801,3.127-3.695,3.127c-0.951,0-1.711-0.305-2.199-0.883c-0.484-0.574-0.668-1.391-0.514-2.301c0.295-1.855,1.805-3.152,3.67-3.152c0.93,0,1.686,0.309,2.184,0.892C62.034,17.721,62.232,18.543,62.089,19.449z"
-        />
-        <path
-          fill="#FFFFFF"
-          d="M84.096,13.075h-3.291c-0.314,0-0.609,0.156-0.787,0.417l-4.539,6.686l-1.924-6.425c-0.121-0.402-0.492-0.678-0.912-0.678h-3.234c-0.393,0-0.666,0.384-0.541,0.754l3.625,10.638l-3.408,4.811c-0.268,0.379,0.002,0.9,0.465,0.9h3.287c0.312,0,0.604-0.152,0.781-0.408L84.564,13.97C84.826,13.592,84.557,13.075,84.096,13.075z"
-        />
-        <path
-          fill="#38C0FF"
-          d="M94.992,6.749h-6.84c-0.467,0-0.865,0.34-0.938,0.802l-2.766,17.537c-0.055,0.346,0.213,0.658,0.562,0.658h3.51c0.326,0,0.605-0.238,0.656-0.562l0.785-4.971c0.072-0.463,0.471-0.803,0.938-0.803h2.164c4.506,0,7.105-2.18,7.785-6.5c0.307-1.89,0.012-3.375-0.873-4.415C99.004,7.353,97.281,6.749,94.992,6.749z M95.781,13.154c-0.373,2.454-2.248,2.454-4.062,2.454h-1.031l0.725-4.583c0.043-0.277,0.281-0.481,0.562-0.481h0.473c1.234,0,2.4,0,3.002,0.704C95.809,11.668,95.918,12.292,95.781,13.154z"
-        />
-        <path
-          fill="#38C0FF"
-          d="M115.434,13.075h-3.273c-0.281,0-0.52,0.204-0.562,0.481l-0.145,0.916l-0.23-0.332c-0.709-1.029-2.289-1.373-3.867-1.373c-3.619,0-6.709,2.741-7.311,6.586c-0.312,1.918,0.131,3.752,1.219,5.031c1,1.176,2.426,1.666,4.125,1.666c2.916,0,4.533-1.875,4.533-1.875l-0.146,0.91c-0.055,0.348,0.213,0.66,0.564,0.66h2.949c0.467,0,0.865-0.34,0.938-0.803l1.771-11.209C116.053,13.388,115.785,13.075,115.434,13.075z M110.869,19.449c-0.314,1.871-1.801,3.127-3.695,3.127c-0.949,0-1.711-0.305-2.199-0.883c-0.484-0.574-0.666-1.391-0.514-2.301c0.297-1.855,1.805-3.152,3.67-3.152c0.93,0,1.686,0.309,2.184,0.892C110.816,17.721,111.014,18.543,110.869,19.449z"
-        />
-        <path
-          fill="#38C0FF"
-          d="M119.295,7.23l-2.807,17.858c-0.055,0.346,0.213,0.658,0.562,0.658h2.822c0.469,0,0.867-0.34,0.939-0.803l2.768-17.536c0.055-0.346-0.213-0.659-0.562-0.659h-3.16C119.578,6.749,119.338,6.953,119.295,7.23z"
-        />
-        <path
-          fill="#FFFFFF"
-          d="M7.266,29.154l0.523-3.322l-1.165-0.027H1.061L4.927,1.292C4.939,1.218,4.978,1.149,5.035,1.1c0.057-0.049,0.13-0.076,0.206-0.076h9.38c3.114,0,5.263,0.648,6.385,1.927c0.526,0.6,0.861,1.227,1.023,1.917c0.17,0.724,0.173,1.589,0.007,2.644l-0.012,0.077v0.676l0.526,0.298c0.443,0.235,0.795,0.504,1.065,0.812c0.45,0.513,0.741,1.165,0.864,1.938c0.127,0.795,0.085,1.741-0.123,2.812c-0.24,1.232-0.628,2.305-1.152,3.183c-0.482,0.809-1.096,1.48-1.825,2c-0.696,0.494-1.523,0.869-2.458,1.109c-0.906,0.236-1.939,0.355-3.072,0.355h-0.73c-0.522,0-1.029,0.188-1.427,0.525c-0.399,0.344-0.663,0.814-0.744,1.328l-0.055,0.299l-0.924,5.855l-0.042,0.215c-0.011,0.068-0.03,0.102-0.058,0.125c-0.025,0.021-0.061,0.035-0.096,0.035H7.266z"
-        />
-        <path
-          fill="#38C0FF"
-          d="M23.048,7.667L23.048,7.667L23.048,7.667c-0.028,0.179-0.06,0.362-0.096,0.55c-1.237,6.351-5.469,8.545-10.874,8.545H9.326c-0.661,0-1.218,0.48-1.321,1.132l0,0l0,0L6.596,26.83l-0.399,2.533c-0.067,0.428,0.263,0.814,0.695,0.814h4.881c0.578,0,1.069-0.42,1.16-0.99l0.048-0.248l0.919-5.832l0.059-0.32c0.09-0.572,0.582-0.992,1.16-0.992h0.73c4.729,0,8.431-1.92,9.513-7.476c0.452-2.321,0.218-4.259-0.978-5.622C24.022,8.286,23.573,7.945,23.048,7.667z"
-        />
-        <path
-          fill="#9EE4FF"
-          d="M21.754,7.151c-0.189-0.055-0.384-0.105-0.584-0.15c-0.201-0.044-0.407-0.083-0.619-0.117c-0.742-0.12-1.555-0.177-2.426-0.177h-7.352c-0.181,0-0.353,0.041-0.507,0.115C9.927,6.985,9.675,7.306,9.614,7.699L8.05,17.605l-0.045,0.289c0.103-0.652,0.66-1.132,1.321-1.132h2.752c5.405,0,9.637-2.195,10.874-8.545c0.037-0.188,0.068-0.371,0.096-0.55c-0.313-0.166-0.652-0.308-1.017-0.429C21.941,7.208,21.848,7.179,21.754,7.151z"
-        />
-        <path
-          fill="#FFFFFF"
-          d="M9.614,7.699c0.061-0.393,0.313-0.714,0.652-0.876c0.155-0.074,0.326-0.115,0.507-0.115h7.352c0.871,0,1.684,0.057,2.426,0.177c0.212,0.034,0.418,0.073,0.619,0.117c0.2,0.045,0.395,0.095,0.584,0.15c0.094,0.028,0.187,0.057,0.278,0.086c0.365,0.121,0.704,0.264,1.017,0.429c0.368-2.347-0.003-3.945-1.272-5.392C20.378,0.682,17.853,0,14.622,0h-9.38c-0.66,0-1.223,0.48-1.325,1.133L0.01,25.898c-0.077,0.49,0.301,0.932,0.795,0.932h5.791l1.454-9.225L9.614,7.699z"
-        />
-      </svg>
+      <img
+        className="payment-wordmark payment-logo-paypal"
+        src="/art/paypal-wordmark.svg"
+        alt=""
+        width={124}
+        height={31}
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+      />
     );
   }
 
   if (id === "yape") {
     return (
-      <Image
+      <img
         className="payment-yape-img"
-        src="/art/yape-logo.png"
+        src="/art/yape-logo.webp"
         alt=""
-        width={500}
-        height={200}
-        unoptimized
+        width={400}
+        height={160}
+        loading="lazy"
+        decoding="async"
         draggable={false}
       />
     );
   }
 
   return (
-    <svg
-      className="payment-logo-binance"
-      viewBox="0 0 632.014 126.611"
-      fill="none"
-      aria-hidden="true"
-    >
-      <polygon
-        fill="#F3BA2F"
-        points="38.171,53.203 62.759,28.616 87.36,53.216 101.667,38.909 62.759,0 23.864,38.896"
-      />
-      <rect
-        x="3.644"
-        y="53.188"
-        transform="matrix(0.7071 0.7071 -0.7071 0.7071 48.7933 8.8106)"
-        fill="#F3BA2F"
-        width="20.233"
-        height="20.234"
-      />
-      <polygon
-        fill="#F3BA2F"
-        points="38.171,73.408 62.759,97.995 87.359,73.396 101.674,87.695 101.667,87.703 62.759,126.611 23.863,87.716 23.843,87.696"
-      />
-      <rect
-        x="101.64"
-        y="53.189"
-        transform="matrix(-0.7071 0.7071 -0.7071 -0.7071 235.5457 29.0503)"
-        fill="#F3BA2F"
-        width="20.234"
-        height="20.233"
-      />
-      <polygon
-        fill="#F3BA2F"
-        points="77.271,63.298 77.277,63.298 62.759,48.78 52.03,59.509 52.029,59.509 50.797,60.742 48.254,63.285 48.254,63.285 48.234,63.305 48.254,63.326 62.759,77.831 77.277,63.313 77.284,63.305"
-      />
-      <path
-        fill="#F3BA2F"
-        d="M148.37,30.679h31.117c7.723,0,13.563,1.982,17.521,5.946c3.063,3.07,4.594,6.875,4.594,11.414v0.192c0,1.918-0.237,3.613-0.714,5.083c-0.476,1.472-1.112,2.797-1.907,3.98c-0.793,1.184-1.715,2.223-2.763,3.117c-1.049,0.896-2.176,1.664-3.383,2.302c3.882,1.472,6.938,3.469,9.166,5.995c2.227,2.527,3.342,6.028,3.342,10.503v0.191c0,3.07-0.59,5.755-1.771,8.058c-1.181,2.301-2.873,4.22-5.076,5.755c-2.203,1.535-4.852,2.685-7.948,3.453c-3.096,0.767-6.527,1.15-10.292,1.15H148.37V30.679z M176.376,57.822c3.262,0,5.852-0.558,7.769-1.678c1.918-1.119,2.877-2.926,2.877-5.419v-0.192c0-2.237-0.832-3.947-2.494-5.131c-1.663-1.183-4.061-1.775-7.193-1.775h-14.579v14.195H176.376z M180.309,84.871c3.261,0,5.817-0.59,7.673-1.774c1.854-1.183,2.782-3.022,2.782-5.516V77.39c0-2.238-0.864-4.012-2.59-5.324c-1.727-1.309-4.508-1.965-8.345-1.965h-17.073v14.771H180.309z"
-      />
-      <path fill="#F3BA2F" d="M223.875,30.679h14.772v67.141h-14.772V30.679z" />
-      <path
-        fill="#F3BA2F"
-        d="M261.02,30.679h13.618l31.461,41.34v-41.34h14.579v67.141h-12.564l-32.516-42.682v42.682H261.02V30.679z"
-      />
-      <path
-        fill="#F3BA2F"
-        d="M365.398,30.2h13.619l28.776,67.62H392.35l-6.139-15.058h-28.391l-6.138,15.058h-15.061L365.398,30.2z M380.936,69.716l-8.921-21.772l-8.918,21.772H380.936z"
-      />
-      <path
-        fill="#F3BA2F"
-        d="M423.738,30.679h13.621l31.459,41.34v-41.34h14.579v67.141h-12.564l-32.516-42.682v42.682h-14.579V30.679z"
-      />
-      <path
-        fill="#F3BA2F"
-        d="M536.557,98.97c-4.926,0-9.496-0.896-13.717-2.685s-7.865-4.236-10.934-7.338c-3.07-3.101-5.469-6.762-7.193-10.982c-1.727-4.221-2.59-8.729-2.59-13.525v-0.191c0-4.796,0.863-9.287,2.59-13.476c1.725-4.188,4.123-7.865,7.193-11.03c3.068-3.165,6.746-5.66,11.029-7.482s9.018-2.733,14.197-2.733c3.131,0,5.992,0.257,8.582,0.767c2.59,0.513,4.939,1.215,7.051,2.11c2.111,0.896,4.059,1.983,5.852,3.261c1.787,1.28,3.451,2.686,4.986,4.221l-9.398,10.838c-2.625-2.365-5.293-4.221-8.01-5.563c-2.719-1.342-5.771-2.014-9.16-2.014c-2.814,0-5.42,0.544-7.816,1.631c-2.398,1.087-4.461,2.589-6.188,4.507c-1.725,1.918-3.068,4.141-4.029,6.666c-0.957,2.527-1.436,5.228-1.436,8.105v0.191c0,2.877,0.479,5.596,1.436,8.152c0.961,2.559,2.285,4.796,3.982,6.714c1.693,1.918,3.74,3.438,6.137,4.557c2.4,1.12,5.037,1.678,7.914,1.678c3.838,0,7.08-0.703,9.734-2.11c2.654-1.405,5.293-3.324,7.914-5.755l9.4,9.496c-1.727,1.855-3.52,3.518-5.371,4.987c-1.855,1.472-3.885,2.734-6.092,3.79c-2.205,1.054-4.621,1.855-7.24,2.397C542.756,98.697,539.816,98.97,536.557,98.97z"
-      />
-      <path
-        fill="#F3BA2F"
-        d="M581.467,30.679h50.547v13.141h-35.967v13.62h31.652v13.14h-31.652v14.1h36.449v13.14h-51.029V30.679z"
-      />
-    </svg>
+    <img
+      className="payment-wordmark payment-logo-binance"
+      src="/art/binance-wordmark.svg"
+      alt=""
+      width={632}
+      height={127}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+    />
   );
 }
 
@@ -214,12 +133,18 @@ function ReactionSprites({ id, size }: { id: ReactionId; size: number }) {
   ));
 }
 
-function buildOptimisticChatMessage(alias: string, body: string, nonce: string) {
+function buildOptimisticChatMessage(
+  alias: string,
+  character: CharacterId,
+  body: string,
+  nonce: string,
+) {
   const sent = Date.now();
   return {
     id: -sent,
     nonce,
     alias,
+    character,
     kind: "chat" as const,
     body,
     artist: "",
@@ -227,7 +152,92 @@ function buildOptimisticChatMessage(alias: string, body: string, nonce: string) 
   };
 }
 
-export default function Chat({
+const MessageRows = memo(function MessageRows({ rows, alias, activeChar, lang }: {
+  rows: Message[];
+  alias: string;
+  activeChar: (typeof characterProfiles)[number];
+  lang: Lang;
+}) {
+  const clock = useMemo(() => new Intl.DateTimeFormat(lang === "en" ? "en-US" : "es", {
+    hour: "2-digit", minute: "2-digit",
+  }), [lang]);
+  return rows.map((m) => {
+    const date = new Date(m.sent);
+    const charProfile =
+      (m.character && characterById.get(m.character)) ||
+      (m.alias === alias ? activeChar : characterProfiles[0]);
+    return (
+      <article className="message" key={m.nonce || m.id}>
+        <span className="avatar" aria-hidden="true">
+          <img
+            className="character-avatar-img"
+            src={charProfile.image}
+            alt=""
+            width={52}
+            height={52}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            style={{ objectPosition: charProfile.position }}
+          />
+        </span>
+        <div className="message-bubble">
+          <div className="author">
+            <b>{m.alias}</b>
+            <time dateTime={date.toISOString()}>
+              {clock.format(date)}
+            </time>
+          </div>
+          {m.kind === "request" ? (
+            <p className="requested">
+              <Music2 size={14} />
+              {m.body} · {m.artist}
+            </p>
+          ) : reactionByPayload.has(m.body) ? (
+            <p className="reaction-burst-row" role="img" aria-label={m.body}>
+              <ReactionSprites
+                id={reactionByPayload.get(m.body)!}
+                size={22}
+              />
+            </p>
+          ) : (
+            <p>{m.body}</p>
+          )}
+        </div>
+      </article>
+    );
+  });
+});
+
+const QuickReactionsBar = memo(function QuickReactionsBar({
+  disabled,
+  lang,
+  onReact,
+}: {
+  disabled: boolean;
+  lang: Lang;
+  onReact: (payload: string) => void;
+}) {
+  const t = translations[lang].chat;
+  return (
+    <div className="quick-reactions" role="group" aria-label={t.quickReactionsAria}>
+      {quickReactions.map((reaction) => (
+        <button
+          key={reaction.id}
+          type="button"
+          className="quick-reaction-btn"
+          aria-label={t.reactionLabels[reaction.id]}
+          disabled={disabled}
+          onClick={() => onReact(reaction.payload)}
+        >
+          <ReactionSprites id={reaction.id} size={18} />
+        </button>
+      ))}
+    </div>
+  );
+});
+
+function Chat({
   channel,
   lang,
 }: {
@@ -260,24 +270,27 @@ export default function Chat({
     const container = chatRef.current;
     const icon = iconRef.current;
     if (!container || !icon) return;
+    let lastKey = "";
     const syncCutout = () => {
-      const cRect = container.getBoundingClientRect();
-      const iRect = icon.getBoundingClientRect();
-      if (cRect.width > 0 && iRect.width > 0) {
-        container.style.setProperty("--plane-x", `${(iRect.left - cRect.left).toFixed(1)}px`);
-        container.style.setProperty("--plane-y", `${(iRect.top - cRect.top).toFixed(1)}px`);
-        container.style.setProperty("--plane-w", `${iRect.width.toFixed(1)}px`);
-        container.style.setProperty("--plane-h", `${iRect.height.toFixed(1)}px`);
-      }
+      const w = icon.offsetWidth;
+      const h = icon.offsetHeight;
+      if (w <= 0 || h <= 0) return;
+      const x = icon.offsetLeft;
+      const y = icon.offsetTop;
+      const key = `${x},${y},${w},${h}`;
+      if (key === lastKey) return;
+      lastKey = key;
+      container.style.setProperty("--plane-x", `${x}px`);
+      container.style.setProperty("--plane-y", `${y}px`);
+      container.style.setProperty("--plane-w", `${w}px`);
+      container.style.setProperty("--plane-h", `${h}px`);
     };
     syncCutout();
     const ro = new ResizeObserver(syncCutout);
     ro.observe(container);
     ro.observe(icon);
-    window.addEventListener("resize", syncCutout, { passive: true });
     return () => {
       ro.disconnect();
-      window.removeEventListener("resize", syncCutout);
     };
   }, []);
 
@@ -313,8 +326,13 @@ export default function Chat({
   }, [error]);
 
   const hasProfile = Boolean(channel.alias) && !pickingProfile;
+  const effectiveCharId =
+    selectedChar ||
+    (channel.character && characterById.has(channel.character)
+      ? (channel.character as CharacterId)
+      : null);
   const activeChar =
-    characterProfiles.find((c) => c.id === selectedChar) ?? characterProfiles[0];
+    (effectiveCharId && characterById.get(effectiveCharId)) ?? characterProfiles[0];
   const listeners =
     channel.online && (channel.room?.connected ?? 0) > 0
       ? channel.room.connected
@@ -348,7 +366,7 @@ export default function Chat({
     const clean = usernameDraft.trim();
     if (!selectedChar || !clean) return;
     localStorage.setItem("cocoteo.character", selectedChar);
-    channel.rename(clean);
+    channel.rename(clean, selectedChar);
     setPickingProfile(false);
     setError("");
     requestAnimationFrame(() => field.current?.focus());
@@ -357,13 +375,14 @@ export default function Chat({
     if (!hasProfile || !body) return false;
     setError("");
     const nonce = crypto.randomUUID();
+    const chosenChar = effectiveCharId || characterProfiles[0].id;
     stick.current = true;
     channel.addOptimisticMessage(
-      buildOptimisticChatMessage(channel.alias, body, nonce),
+      buildOptimisticChatMessage(channel.alias, chosenChar, body, nonce),
     );
     const payload = {
       alias: channel.alias,
-      character: selectedChar || characterProfiles[0].id,
+      character: chosenChar,
       kind: "chat",
       body,
       nonce,
@@ -528,11 +547,11 @@ export default function Chat({
           onClick={() => {
             if (channel.alias) {
               setUsernameDraft(channel.alias);
-              setSelectedChar((prev) => prev ?? characterProfiles[0].id);
+              setSelectedChar((prev) => prev ?? effectiveCharId ?? characterProfiles[0].id);
               setPickingProfile((v) => !v);
               setError("");
             } else if (!selectedChar) {
-              setSelectedChar(characterProfiles[0].id);
+              setSelectedChar(effectiveCharId ?? characterProfiles[0].id);
             }
           }}
         >
@@ -558,13 +577,13 @@ export default function Chat({
                   aria-pressed={selectedChar === char.id}
                   onClick={() => setSelectedChar(char.id)}
                 >
-                  <Image
+                  <img
                     className="character-avatar-img"
                     src={char.image}
                     alt=""
                     width={108}
                     height={108}
-                    unoptimized
+                    decoding="async"
                     draggable={false}
                     style={{ objectPosition: char.position }}
                   />
@@ -597,7 +616,9 @@ export default function Chat({
           </div>
         </div>
       ) : tab === "request" && orderId ? (
-        <RequestPayment key={orderId} id={orderId} lang={lang} onBack={leavePayment} onVerified={onVerified} />
+        <Suspense fallback={<p role="status" className="receipt-method-note">{t.checkingPayment}</p>}>
+          <RequestPayment key={orderId} id={orderId} lang={lang} onBack={leavePayment} onVerified={onVerified} />
+        </Suspense>
       ) : (
         <>
           <div
@@ -613,75 +634,13 @@ export default function Chat({
           >
             {!rows.length ? (
               <div className="empty">
-                <Image className="chat-mixtape" src="/art/chat-mixtape.webp" alt="" width={108} height={74} unoptimized draggable={false} />
+                <img className="chat-mixtape" src="/art/chat-mixtape.webp" alt="" width={108} height={74} decoding="async" draggable={false} />
                 <strong>
                   {tab === "chat" ? t.emptyChat : t.emptyRequests}
                 </strong>
               </div>
             ) : (
-              rows.map((m) => (
-                <article className="message" key={m.nonce || m.id}>
-                  <span
-                    className="avatar"
-                    aria-hidden="true"
-                    style={
-                      m.alias === channel.alias
-                        ? undefined
-                        : ({
-                            "--tint": String(
-                              ([...m.alias].reduce(
-                                (n, c) => n + c.charCodeAt(0),
-                                0,
-                              ) %
-                                100) +
-                                265,
-                            ),
-                          } as React.CSSProperties)
-                    }
-                  >
-                    {m.alias === channel.alias ? (
-                      <Image
-                        className="character-avatar-img"
-                        src={activeChar.image}
-                        alt=""
-                        width={52}
-                        height={52}
-                        unoptimized
-                        draggable={false}
-                        style={{ objectPosition: activeChar.position }}
-                      />
-                    ) : (
-                      m.alias.slice(0, 1).toUpperCase()
-                    )}
-                  </span>
-                  <div className="message-bubble">
-                    <div className="author">
-                      <b>{m.alias}</b>
-                      <time dateTime={new Date(m.sent).toISOString()}>
-                        {new Date(m.sent).toLocaleTimeString(lang === "en" ? "en-US" : "es", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </time>
-                    </div>
-                    {m.kind === "request" ? (
-                      <p className="requested">
-                        <Music2 size={14} />
-                        {m.body} · {m.artist}
-                      </p>
-                    ) : reactionByPayload.has(m.body) ? (
-                      <p className="reaction-burst-row" role="img" aria-label={m.body}>
-                        <ReactionSprites
-                          id={reactionByPayload.get(m.body)!}
-                          size={22}
-                        />
-                      </p>
-                    ) : (
-                      <p>{m.body}</p>
-                    )}
-                  </div>
-                </article>
-              ))
+              <MessageRows rows={rows} alias={channel.alias} activeChar={activeChar} lang={lang} />
             )}
           </div>
           <div className="composer">
@@ -691,20 +650,11 @@ export default function Chat({
               </p>
             )}
             {tab === "chat" && (
-              <div className="quick-reactions" role="group" aria-label={t.quickReactionsAria}>
-                {quickReactions.map((reaction) => (
-                  <button
-                    key={reaction.id}
-                    type="button"
-                    className="quick-reaction-btn"
-                    aria-label={t.reactionLabels[reaction.id]}
-                    disabled={!channel.online || sending}
-                    onClick={() => void postMessage(reaction.payload)}
-                  >
-                    <ReactionSprites id={reaction.id} size={18} />
-                  </button>
-                ))}
-              </div>
+              <QuickReactionsBar
+                disabled={!channel.online || sending}
+                lang={lang}
+                onReact={(payload) => void postMessage(payload)}
+              />
             )}
             <form onSubmit={send}>
               {tab === "request" ? (
@@ -806,3 +756,5 @@ export default function Chat({
     </section>
   );
 }
+
+export default memo(Chat);

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { authorizeCabina } from "@/lib/cabina-auth";
 import { json, sameOrigin } from "@/lib/radio-server";
-import { readDjState, saveDjState, type Broadcast } from "@/lib/dj-session-store";
+import { readDjState, readPublicDjLive, saveDjState, type Broadcast } from "@/lib/dj-session-store";
 
 export const dynamic = "force-dynamic";
 const uuid = z.string().uuid();
@@ -15,14 +15,15 @@ const commands = z.discriminatedUnion("action", [
   z.object({ action: z.literal("answer"), owner: uuid, peer: uuid, answer: sdp }),
 ]);
 export async function GET(req: Request) {
-  const {live:session} = await readDjState();
   const params = new URL(req.url).searchParams;
   const peer = params.get("peer");
-  if (peer) {
-    const slot = uuid.safeParse(peer).success && session?.id === params.get("id") ? session?.peers[peer] : null;
-    return slot ? json({ answer: slot.answer ?? null }) : json({}, 404);
+  if (!peer) {
+    const live = await readPublicDjLive();
+    return json({ live });
   }
-  return json({ live: session && { id: session.id, title: session.title, artist: session.artist } });
+  const {live:session} = await readDjState();
+  const slot = uuid.safeParse(peer).success && session?.id === params.get("id") ? session?.peers[peer] : null;
+  return slot ? json({ answer: slot.answer ?? null }) : json({}, 404);
 }
 
 export async function POST(req: Request) {

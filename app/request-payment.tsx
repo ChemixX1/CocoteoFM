@@ -1,5 +1,5 @@
 "use client";
-import Image from "next/image";
+/* eslint-disable @next/next/no-img-element */
 import { useEffect, useId, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Check, Clock3, Copy, FileCheck2, Upload, X } from "lucide-react";
 import { translations, type Lang } from "@/lib/i18n";
@@ -143,7 +143,7 @@ export default function RequestPayment({ id, lang, onBack, onVerified }: {
             {payment.checkout && <a className="payment-external-btn" href={payment.checkout} target="_blank" rel="noopener noreferrer">
               {t.paypalGoBtn}<ArrowUpRight size={15} /></a>}
           </div> : payment.method === "yape" ? <div className="receipt-yape-layout">
-            <div className="receipt-qr-frame"><Image className="yape-qr-img" src="/art/yape-qr.png" alt={t.yapeQrAlt} width={400} height={400} unoptimized draggable={false} /></div>
+            <div className="receipt-qr-frame"><img className="yape-qr-img" src="/art/yape-qr.webp" alt={t.yapeQrAlt} width={400} height={400} decoding="async" draggable={false} /></div>
             <div className="receipt-yape-info"><CopyValue label={t.yapeNumberLabel} value="925657700" display={t.yapeNumber} lang={lang} />
               <p className="receipt-pay-amount">{t.yapeAmountLabel} · {t.yapeFixedAmount}</p></div>
           </div> : <div className="receipt-method-info">
@@ -154,9 +154,9 @@ export default function RequestPayment({ id, lang, onBack, onVerified }: {
               <button type="button" aria-pressed={rail === "solana"} onClick={() => setRail("solana")}>{t.solanaDeposit}</button>
             </div>
             <div className="binance-instructions">
-              <Image className="binance-qr" src={rail === "pay" ? "/art/binance-pay-qr.png" : "/art/binance-solana-qr.png"}
+              <img className="binance-qr" src={rail === "pay" ? "/art/binance-pay-qr.webp" : "/art/binance-solana-qr.webp"}
                 width={rail === "pay" ? 466 : 384} height={rail === "pay" ? 466 : 384}
-                alt={rail === "pay" ? "QR Binance Pay" : "QR USDT · Solana"} unoptimized draggable={false} />
+                alt={rail === "pay" ? "QR Binance Pay" : "QR USDT · Solana"} decoding="async" draggable={false} />
               <div className="binance-action">{rail === "pay" ? <>
                 <p>{t.binanceScan}</p><a className="payment-external-btn binance-link" href={binanceRequest} target="_blank" rel="noopener noreferrer">
                   {t.binanceRequest}<ArrowUpRight size={15} /></a>
@@ -178,7 +178,7 @@ export default function RequestPayment({ id, lang, onBack, onVerified }: {
                 event.target.value = "";
               }} />
             {file ? <div className="receipt-preview-row"><label htmlFor={inputId} className="receipt-preview-hit">
-              {preview ? <Image className="receipt-thumb" src={preview} alt="" width={48} height={48} unoptimized draggable={false} /> : <FileCheck2 size={22} />}
+              {preview ? <img className="receipt-thumb" src={preview} alt="" width={48} height={48} decoding="async" draggable={false} /> : <FileCheck2 size={22} />}
               <span className="receipt-meta"><span className="receipt-filename">{file.name}</span>
                 <span className="receipt-filesize">{Math.ceil(file.size / 1024)} KB</span></span>
             </label><button className="receipt-remove-btn" type="button" aria-label={t.removeReceiptAria} disabled={busy}

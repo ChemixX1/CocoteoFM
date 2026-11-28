@@ -1,5 +1,6 @@
 import {
   clientIp,
+  invalidateSnapshotCache,
   json,
   sameOrigin,
   visitorId,
@@ -54,6 +55,7 @@ export async function POST(request: Request) {
   if (!result.ok)
     return json({ error: "Espera un momento para volver a enviar" }, 429);
 
+  invalidateSnapshotCache();
   const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
   const cookieHeader: Record<string, string> = currentVisitor
     ? {}

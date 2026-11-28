@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   Pause,
   Play,
@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import PulseHeart from "@/components/PulseHeart";
 import { useDjAudio, useDjSession } from "./use-dj-live";
+import { usePlayerVisuals } from "./use-player-visuals";
+import { pollRadioStatus } from "./poll-radio-status";
 import { type Lang, translations } from "@/lib/i18n";
 
 type TrackKind = "music" | "locucion";
@@ -36,28 +38,25 @@ type StationState = {
   offsetSec?: number;
   remainingSec?: number;
   endsAtMs?: number;
+  fetchedAtMs?: number;
   next?: NextTrackInfo | null;
+  live?: { id: string; title: string; artist: string } | null;
 };
 
-function idleBarLevel(ratio: number): number {
-  if (ratio < 0.06 || ratio > 0.94) return 0;
-  const inner = (ratio - 0.06) / 0.88;
-  const edgeFade = Math.pow(Math.sin(inner * Math.PI), 0.5);
-  const detail =
-    0.34 +
-    0.34 * Math.abs(Math.sin(inner * 22.4)) +
-    0.24 * Math.abs(Math.cos(inner * 41.2 + 0.7));
-  return Math.min(1, edgeFade * detail * 0.62);
+function sampleSource(el: HTMLAudioElement | null) {
+  return el?.canPlayType("audio/flac") ? "/audio/atardecer.flac" : "/audio/atardecer.wav";
 }
 
-export default function Player({
+function Player({
   onPlaying,
   lang,
   liveLikes,
+  initialLiked,
 }: {
   onPlaying: (v: boolean) => void;
   lang: Lang;
   liveLikes?: number;
+  initialLiked?: boolean;
 }) {
   const t = translations[lang].player;
   const [station, setStation] = useState<StationState>({
@@ -68,12 +67,17 @@ export default function Player({
     artwork: "",
   });
   const [sampleSelected, setSampleSelected] = useState(false);
-  const dj = useDjSession();
-  const djId = sampleSelected ? null : dj?.id ?? null;
-  const hasStation = Boolean(dj || station.stream);
+  const [wantsPlayback, setWantsPlayback] = useState(false);
+  const djPolled = useDjSession(wantsPlayback && !sampleSelected);
+  const activeDj = sampleSelected
+    ? null
+    : djPolled && djPolled.fetchedAt >= (station.fetchedAtMs ?? 0)
+      ? djPolled.live
+      : station.live ?? null;
+  const djId = activeDj?.id ?? null;
+  const hasStation = Boolean(activeDj || station.stream);
   const sample = sampleSelected || !hasStation;
   const isPlaylist = !djId && !sample && station.mode === "playlist";
-  const [wantsPlayback, setWantsPlayback] = useState(false);
   const [regularPlaying, setPlaying] = useState(false),
     [waiting, setWaiting] = useState(false),
     [liked, setLiked] = useState(false),
@@ -87,34 +91,31 @@ export default function Player({
   const [volume, setVolume] = useState(75),
     [muted, setMuted] = useState(false);
   const audio = useRef<HTMLAudioElement>(null),
-    canvas = useRef<HTMLCanvasElement>(null),
-    rotor = useRef<HTMLDivElement>(null),
     playingRef = useRef(false),
     stationRef = useRef<StationState>(station),
-    stationFetchedAt = useRef<number>(0),
     pendingSeekSec = useRef<number | null>(null),
-    consecutiveTrackErrors = useRef<number>(0),
-    smoothed = useRef<Float32Array>(new Float32Array(256));
+    consecutiveTrackErrors = useRef<number>(0);
   const context = useRef<AudioContext | null>(null),
     analyser = useRef<AnalyserNode | null>(null);
   const djPlaying = useDjAudio(wantsPlayback ? djId : null, context, analyser, muted ? 0 : volume / 100);
   const playing = djId ? djPlaying : regularPlaying;
+  const { canvas, rotor } = usePlayerVisuals(playing, analyser);
   const previousDj = useRef<string | null>(null);
 
   useEffect(() => {
     stationRef.current = station;
   }, [station]);
 
-  const selectedSource = sample ? "/audio/atardecer.wav" : station.stream;
   useEffect(() => {
     const el = audio.current;
+    const selectedSource = sample ? sampleSource(el) : station.stream;
     // Setting src a second time aborts play() when React renders a track switch.
     if (el && !djId && selectedSource && el.getAttribute("src") !== selectedSource) el.src = selectedSource;
-  }, [selectedSource, djId]);
+  }, [sample, station.stream, djId]);
 
-  const fetchStation = useCallback(async (): Promise<StationState | null> => {
+  const fetchStation = useCallback(async (signal = AbortSignal.timeout?.(6500)): Promise<StationState | null> => {
     try {
-      const r = await fetch("/api/station", { cache: "no-store" });
+      const r = await fetch("/api/station", { cache: "no-store", signal });
       if (!r.ok) return null;
       const raw = (await r.json()) as Partial<StationState>;
       const stream = typeof raw.stream === "string" ? raw.stream : "";
@@ -139,8 +140,15 @@ export default function Player({
           typeof raw.remainingSec === "number" ? raw.remainingSec : undefined,
         endsAtMs: typeof raw.endsAtMs === "number" ? raw.endsAtMs : undefined,
         next: raw.next ?? null,
+        live: raw.live && typeof raw.live.id === "string"
+          ? {
+              id: raw.live.id,
+              title: typeof raw.live.title === "string" ? raw.live.title : "",
+              artist: typeof raw.live.artist === "string" ? raw.live.artist : "",
+            }
+          : null,
+        fetchedAtMs: Date.now(),
       };
-      stationFetchedAt.current = Date.now();
       return normalized;
     } catch {
       return null;
@@ -197,7 +205,7 @@ export default function Player({
       const fresh = await fetchStation();
       if (!fresh || !fresh.stream) {
         setSampleSelected(true);
-        await playUrlAtOffset("/audio/atardecer.wav", null);
+        await playUrlAtOffset(sampleSource(audio.current), null);
         return;
       }
       setStation(fresh);
@@ -236,9 +244,9 @@ export default function Player({
         remainingSec: immediateNext.durationSec,
         endsAtMs: Date.now() + immediateNext.durationSec * 1000,
         next: null,
+        fetchedAtMs: Date.now(),
       };
       setStation(nextState);
-      stationFetchedAt.current = Date.now();
       try {
         await playUrlAtOffset(immediateNext.stream, 0);
         // Refresh in background to populate the following `next` track without interrupting playback
@@ -261,9 +269,15 @@ export default function Player({
 
   useEffect(() => {
     let active = true;
-    async function refresh() {
-      const info = await fetchStation();
-      if (!active || !info) return;
+    let nextRefresh = 15_000;
+    async function refresh(signal: AbortSignal) {
+      const info = await fetchStation(signal);
+      // Use the known track boundary for scheduled music. Recheck long tracks
+      // periodically so changes made in the booth still reach idle listeners.
+      nextRefresh = info?.mode === "playlist" && info.remainingSec
+        ? Math.max(1000, Math.min(60_000, info.remainingSec * 1000 + 250))
+        : 15_000;
+      if (signal.aborted || !active || !info) return;
       setStation((prev) => {
         // While playing a playlist track, never interrupt audio mid-song; only refresh upcoming track metadata
         if (
@@ -273,30 +287,14 @@ export default function Player({
           prev.stream
         ) {
           if (prev.trackId === info.trackId) {
-            return { ...prev, next: info.next ?? prev.next };
+            return { ...prev, next: info.next ?? prev.next, live: info.live ?? null };
           }
-          return prev;
+          return prev.live === (info.live ?? null) ? prev : { ...prev, live: info.live ?? null };
         }
         return info;
       });
     }
-    void refresh();
-    const timer = setInterval(refresh, 15000);
-    fetch("/api/station/like", { cache: "no-store" })
-      .then((r) =>
-        r.ok
-          ? (r.json() as Promise<{ count?: number; liked?: boolean } | null>)
-          : null,
-      )
-      .then((data) => {
-        if (!active || !data || likeTouched.current) return;
-        if (typeof data.liked === "boolean") {
-          setLiked(data.liked);
-          localStorage.setItem("cocoteo.liked", data.liked ? "1" : "0");
-        }
-        if (typeof data.count === "number") setLikeCount(data.count);
-      })
-      .catch(() => {});
+    const stopPolling = pollRadioStatus(refresh, () => nextRefresh, () => playingRef.current);
     const raf = requestAnimationFrame(() => {
       const saved = localStorage.getItem("cocoteo.volume");
       if (saved !== null && Number.isFinite(+saved)) {
@@ -310,10 +308,16 @@ export default function Player({
     return () => {
       active = false;
       cancelAnimationFrame(raf);
-      clearInterval(timer);
+      stopPolling();
       void context.current?.close();
     };
   }, [fetchStation]);
+
+  useEffect(() => {
+    if (typeof initialLiked !== "boolean" || likeTouched.current) return;
+    setLiked(initialLiked);
+    localStorage.setItem("cocoteo.liked", initialLiked ? "1" : "0");
+  }, [initialLiked]);
 
   useEffect(() => {
     if (typeof liveLikes !== "number") return;
@@ -338,142 +342,6 @@ export default function Player({
     onPlaying(playing);
   }, [playing, onPlaying]);
 
-  useEffect(() => {
-    const discRotor = rotor.current;
-    if (!discRotor) return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    let frame = 0;
-    let angle = 0;
-    let speed = 360 / 14;
-    let lastTime = performance.now();
-
-    function spin(now: number) {
-      const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
-      lastTime = now;
-      const targetSpeed = playingRef.current ? 60 : 360 / 14;
-      speed += (targetSpeed - speed) * Math.min(1, dt * 6);
-      angle = (angle + speed * dt) % 360;
-      if (discRotor) discRotor.style.transform = `rotate(${angle.toFixed(2)}deg)`;
-      frame = requestAnimationFrame(spin);
-    }
-
-    frame = requestAnimationFrame(spin);
-    return () => cancelAnimationFrame(frame);
-  }, []);
-
-  useEffect(() => {
-    const surface = canvas.current;
-    if (!surface) return;
-    const pen = surface.getContext("2d");
-    if (!pen) return;
-    let frame = 0;
-    const buffer = new Uint8Array(256);
-
-    function draw(now = 0) {
-      if (!pen || !surface) return;
-      const w = surface.clientWidth,
-        h = surface.clientHeight,
-        dpr = window.devicePixelRatio || 1;
-      if (
-        surface.width !== Math.round(w * dpr) ||
-        surface.height !== Math.round(h * dpr)
-      ) {
-        surface.width = Math.round(w * dpr);
-        surface.height = Math.round(h * dpr);
-      }
-      pen.setTransform(dpr, 0, 0, dpr, 0, 0);
-      pen.clearRect(0, 0, w, h);
-
-      let hasSignal = false;
-      if (playing && analyser.current) {
-        analyser.current.getByteFrequencyData(buffer);
-        for (let k = 0; k < 128; k++) {
-          if (buffer[k] > 2) {
-            hasSignal = true;
-            break;
-          }
-        }
-      }
-
-      const step = 6;
-      const barWidth = 3;
-      const slots = Math.max(1, Math.floor(w / step));
-      const offsetX = Math.floor((w - slots * step + (step - barWidth)) / 2);
-      const baseline = h - 4;
-      const maxBar = Math.max(20, baseline - 6);
-
-      const gradient = pen.createLinearGradient(0, baseline - maxBar, 0, baseline);
-      if (playing) {
-        gradient.addColorStop(0, "#ffd470");
-        gradient.addColorStop(0.45, "#ff822e");
-        gradient.addColorStop(1, "#ff4d24");
-      } else {
-        gradient.addColorStop(0, "rgba(255, 198, 108, 0.58)");
-        gradient.addColorStop(1, "rgba(255, 96, 38, 0.68)");
-      }
-
-      pen.shadowColor = playing
-        ? "rgba(255, 104, 38, 0.65)"
-        : "rgba(255, 104, 38, 0.25)";
-      pen.shadowBlur = playing ? 9 : 4;
-      pen.fillStyle = gradient;
-
-      let settling = false;
-      for (let i = 0; i < slots; i++) {
-        const ratio = slots > 1 ? i / (slots - 1) : 0.5;
-        let target = 0;
-
-        if (playing) {
-          if (ratio >= 0.04 && ratio <= 0.96) {
-            const inner = (ratio - 0.04) / 0.92;
-            const edgeFade = Math.pow(Math.sin(inner * Math.PI), 0.58);
-            const dist = Math.abs(inner * 2 - 1);
-            if (hasSignal) {
-              const idx = Math.min(118, Math.max(1, Math.floor(dist * 68) + 2));
-              const avg =
-                (buffer[idx - 1] + buffer[idx] * 2 + buffer[idx + 1]) / 4;
-              const raw = avg / 255;
-              target = Math.min(
-                1,
-                Math.pow(raw, 0.86) * (0.48 + 0.52 * edgeFade),
-              );
-            } else {
-              target =
-                edgeFade *
-                (0.24 +
-                  0.3 * Math.abs(Math.sin(now * 0.005 + i * 0.4)) +
-                  0.2 * Math.abs(Math.cos(now * 0.0035 - i * 0.25)));
-            }
-          }
-        } else {
-          target = idleBarLevel(ratio);
-        }
-
-        const prev = smoothed.current[i] ?? 0;
-        const rate = target > prev ? 0.34 : 0.12;
-        const next = prev + (target - prev) * rate;
-        smoothed.current[i] = next;
-        if (Math.abs(target - next) > 0.004) settling = true;
-
-        const bar = Math.max(3, Math.round(3 + next * maxBar));
-        pen.fillRect(offsetX + i * step, baseline - bar, barWidth, bar);
-      }
-
-      if (playing || settling) frame = requestAnimationFrame(draw);
-    }
-
-    draw();
-    const obs = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      draw(performance.now());
-    });
-    obs.observe(surface);
-    return () => {
-      obs.disconnect();
-      cancelAnimationFrame(frame);
-    };
-  }, [playing]);
-
   async function toggle() {
     const el = audio.current;
     if (!el) return;
@@ -495,14 +363,14 @@ export default function Player({
         return;
       }
       if (sampleSelected) {
-        await playUrlAtOffset("/audio/atardecer.wav", null);
+        await playUrlAtOffset(sampleSource(audio.current), null);
         return;
       }
 
       if (station.mode === "playlist") {
         const elapsedSinceFetch =
-          stationFetchedAt.current > 0
-            ? (Date.now() - stationFetchedAt.current) / 1000
+          station.fetchedAtMs
+            ? (Date.now() - station.fetchedAtMs) / 1000
             : 999;
         const estimatedOffset = (station.offsetSec ?? 0) + elapsedSinceFetch;
         const dur = station.durationSec ?? 0;
@@ -533,7 +401,7 @@ export default function Player({
       ? t.listenSample
       : t.listenLive;
 
-  const coverSrc = (!sample && !djId && station.artwork) || "/art/station-cover.jpg";
+  const coverSrc = (!sample && !djId && station.artwork) || "/art/station-cover.webp";
   const errorMessage =
     errorKey === "sample"
         ? t.sampleError
@@ -548,23 +416,26 @@ export default function Player({
       aria-label={t.sectionAria}
     >
       <div className="track-floating">
-        <h2>{sample ? t.sampleTitle : dj?.title || station.title || t.defaultTitle}</h2>
-        <p>{sample ? t.sampleArtist : dj?.artist || station.artist || t.defaultArtist}</p>
+        <h2>{sample ? t.sampleTitle : activeDj?.title || station.title || t.defaultTitle}</h2>
+        <p>{sample ? t.sampleArtist : activeDj?.artist || station.artist || t.defaultArtist}</p>
       </div>
 
       <div className="player-stage">
         <div className="vinyl-disc" aria-hidden="true">
+          <div className="vinyl-grooves" />
           <div ref={rotor} className="vinyl-rotor">
-            <div className="vinyl-grooves" />
             <div className="vinyl-sheen" />
             <div className="vinyl-label">
               <img
                 src={coverSrc}
+                width={102}
+                height={102}
+                decoding="async"
                 alt=""
                 draggable={false}
                 onError={(e) => {
                   e.currentTarget.onerror = null;
-                  e.currentTarget.src = "/art/station-cover.jpg";
+                  e.currentTarget.src = "/art/station-cover.webp";
                 }}
               />
               <span className="vinyl-hole" />
@@ -607,7 +478,7 @@ export default function Player({
                 const nextSample = !sample;
                 if (nextSample) setWantsPlayback(false);
                 setSampleSelected(nextSample);
-                if (!nextSample && wasPlaying && !dj) {
+                if (!nextSample && wasPlaying && !activeDj) {
                   void syncAndPlayLive();
                 }
               } else if (audio.current) {
@@ -819,3 +690,5 @@ export default function Player({
     </section>
   );
 }
+
+export default memo(Player);

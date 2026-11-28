@@ -5,7 +5,7 @@ import "./globals.css";
 import { siteUrl } from "@/lib/site-url";
 
 const cover = {
-  url: "/art/hero-sunset.png",
+  url: "/art/hero-sunset.webp",
   width: 1672,
   height: 941,
   alt: "Atardecer de la portada de Cocoteo FM",
@@ -22,7 +22,10 @@ export const metadata: Metadata = {
   },
   twitter: { card: "summary_large_image", ...translations.es.meta, images: [cover] },
   icons: {
-    icon: { url: "/cocoteo-fm-morado.png", type: "image/png", sizes: "64x64" },
+    icon: [
+      { url: "/cocoteo-fm-morado.webp", type: "image/webp", sizes: "64x64" },
+      { url: "/cocoteo-fm-morado.png", type: "image/png", sizes: "64x64" },
+    ],
   },
 };
 export default function RootLayout({
@@ -30,6 +33,15 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="es">
+      <head>
+        <link
+          rel="preload"
+          href="/fonts/dm-sans.woff2"
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
+      </head>
       <body>
         <MediaProtection />
         {children}

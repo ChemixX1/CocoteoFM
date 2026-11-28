@@ -1,30 +1,36 @@
 "use client";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { djEndpoint, receiveMix, type LiveSession } from "@/lib/dj-live";
+import { pollRadioStatus } from "./poll-radio-status";
 
-export function useDjSession() {
-  const [live, setLive] = useState<LiveSession | null>(null);
+export type PolledDjSession = {
+  fetchedAt: number;
+  live: LiveSession | null;
+};
+
+export function useDjSession(active: boolean): PolledDjSession | null {
+  const [polled, setPolled] = useState<PolledDjSession | null>(null);
   useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
+    if (!active) return;
     let lastSuccess = Date.now();
-    async function refresh() {
+    return pollRadioStatus(async (signal) => {
       try {
-        const res = await fetch(djEndpoint, { cache:"no-store", signal:AbortSignal.any([controller.signal, AbortSignal.timeout(4500)]) });
+        const res = await fetch(djEndpoint, { cache: "no-store", signal });
         if (!res.ok) throw new Error();
         const data = await res.json() as {live: LiveSession | null};
-        if (controller.signal.aborted) return;
-        lastSuccess = Date.now();
-        setLive(prev => prev?.id === data.live?.id && prev?.title === data.live?.title && prev?.artist === data.live?.artist ? prev : data.live);
+        if (signal.aborted) return;
+        const now = Date.now();
+        lastSuccess = now;
+        setPolled({ fetchedAt: now, live: data.live });
       } catch {
-        if (!controller.signal.aborted && Date.now() - lastSuccess > 15_000) setLive(null);
+        const failed = !signal.aborted || signal.reason?.name === "TimeoutError";
+        if (failed && Date.now() - lastSuccess > 15_000) {
+          setPolled({ fetchedAt: Date.now(), live: null });
+        }
       }
-      if (!controller.signal.aborted) timer = setTimeout(refresh, 1500);
-    }
-    void refresh();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, []);
-  return live;
+    }, () => 4500, () => true);
+  }, [active]);
+  return active ? polled : null;
 }
 
 export function useDjAudio(id:string | null, context:RefObject<AudioContext | null>, meter:RefObject<AnalyserNode | null>, volume:number) {

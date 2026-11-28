@@ -10,10 +10,27 @@ import type {
 
 export const MAX_MESSAGES = 50;
 
+export const VALID_CHARACTERS = ["perfil-1", "perfil-2", "perfil-3", "perfil-4"] as const;
+export type CharacterProfileId = (typeof VALID_CHARACTERS)[number];
+
+export function normalizeCharacter(value?: unknown): CharacterProfileId {
+  return typeof value === "string" && (VALID_CHARACTERS as readonly string[]).includes(value.trim())
+    ? (value.trim() as CharacterProfileId)
+    : "perfil-1";
+}
+
+function buildAvatarUrl(creds: SupabaseCredentials | null, character: CharacterProfileId): string {
+  return creds
+    ? `${creds.url}/storage/v1/object/public/avatars/${character}.webp`
+    : `/art/profiles/${character}.webp`;
+}
+
 export type StoredMessage = {
   id: number;
   nonce?: string;
   alias: string;
+  character: CharacterProfileId;
+  avatar_url?: string;
   kind: "chat" | "request";
   body: string;
   artist: string;
@@ -226,6 +243,9 @@ async function ensureLocalSqlSchema() {
     );
     const alterStatements = [
       "ALTER TABLE messages ADD COLUMN ip TEXT DEFAULT '' NOT NULL",
+      "ALTER TABLE messages ADD COLUMN character TEXT DEFAULT 'perfil-1' NOT NULL",
+      "ALTER TABLE messages ADD COLUMN avatar_url TEXT DEFAULT '' NOT NULL",
+      "ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT '' NOT NULL",
       "ALTER TABLE presence ADD COLUMN ip TEXT DEFAULT '' NOT NULL",
       "ALTER TABLE payments ADD COLUMN ip TEXT DEFAULT '' NOT NULL",
       "ALTER TABLE payments ADD COLUMN receipt_url TEXT",
@@ -239,6 +259,9 @@ async function ensureLocalSqlSchema() {
   }
 }
 
+const syncedUsersCache = new Map<string, { alias: string; character: string; at: number }>();
+let lastPresenceCleanupAt = 0;
+
 export async function storeUpsertUser(params: {
   visitor: string;
   alias?: string;
@@ -246,13 +269,32 @@ export async function storeUpsertUser(params: {
   ip: string;
   userAgent?: string;
   now?: number;
-}) {
+}): Promise<{ alias: string; character: CharacterProfileId }> {
   const now = params.now ?? Date.now();
   const defaultAlias = "Oyente " + params.visitor.slice(0, 4).toUpperCase();
+  const hasExplicitAlias = Boolean(params.alias?.trim());
+  const hasExplicitChar = Boolean(params.character?.trim());
   const cleanAlias = params.alias?.trim() || defaultAlias;
-  const cleanChar = params.character?.trim() || "perfil-1";
+  const cleanChar = normalizeCharacter(params.character);
+  const cachedUser = syncedUsersCache.get(params.visitor);
+  if (
+    cachedUser &&
+    now - cachedUser.at < 300_000 &&
+    (!hasExplicitAlias || cachedUser.alias === cleanAlias) &&
+    (!hasExplicitChar || cachedUser.character === cleanChar)
+  ) {
+    return {
+      alias: hasExplicitAlias ? cleanAlias : cachedUser.alias,
+      character: normalizeCharacter(hasExplicitChar ? cleanChar : cachedUser.character),
+    };
+  }
   const cleanUa = (params.userAgent || "").slice(0, 255);
   const creds = getSupabaseCredentials();
+
+  const rememberUser = (aliasVal: string, charVal: CharacterProfileId) => {
+    if (syncedUsersCache.size > 2000) syncedUsersCache.clear();
+    syncedUsersCache.set(params.visitor, { alias: aliasVal, character: charVal, at: now });
+  };
 
   if (creds) {
     try {
@@ -264,23 +306,47 @@ export async function storeUpsertUser(params: {
       );
       if (existing.length > 0) {
         const row = existing[0];
-        const nextAlias = params.alias?.trim() ? cleanAlias : row.alias || cleanAlias;
-        const nextChar = params.character?.trim() ? cleanChar : row.character || cleanChar;
-        await sbRest(
-          creds,
-          `users?visitor=eq.${encodeURIComponent(params.visitor)}`,
-          {
-            method: "PATCH",
-            body: JSON.stringify({
-              alias: nextAlias,
-              character: nextChar,
-              ip: params.ip,
-              user_agent: cleanUa,
-              last_seen: now,
-            }),
-          },
-        );
+        const prevChar = normalizeCharacter(row.character);
+        const nextAlias = hasExplicitAlias ? cleanAlias : row.alias || cleanAlias;
+        const nextChar = hasExplicitChar ? cleanChar : prevChar;
+        const avatarUrl = buildAvatarUrl(creds, nextChar);
+        const tasks: Promise<unknown>[] = [
+          sbRest(
+            creds,
+            `users?visitor=eq.${encodeURIComponent(params.visitor)}`,
+            {
+              method: "PATCH",
+              body: JSON.stringify({
+                alias: nextAlias,
+                character: nextChar,
+                avatar_url: avatarUrl,
+                ip: params.ip,
+                user_agent: cleanUa,
+                last_seen: now,
+              }),
+            },
+          ),
+        ];
+        if ((hasExplicitChar && nextChar !== prevChar) || (hasExplicitAlias && nextAlias !== row.alias)) {
+          tasks.push(
+            sbRest(
+              creds,
+              `messages?visitor=eq.${encodeURIComponent(params.visitor)}`,
+              {
+                method: "PATCH",
+                body: JSON.stringify({
+                  character: nextChar,
+                  avatar_url: avatarUrl,
+                }),
+              },
+            ).catch(() => null),
+          );
+        }
+        await Promise.all(tasks);
+        rememberUser(nextAlias, nextChar);
+        return { alias: nextAlias, character: nextChar };
       } else {
+        const avatarUrl = buildAvatarUrl(creds, cleanChar);
         await sbRest(creds, "users?on_conflict=visitor", {
           method: "POST",
           prefer: "resolution=merge-duplicates,return=minimal",
@@ -288,28 +354,32 @@ export async function storeUpsertUser(params: {
             visitor: params.visitor,
             alias: cleanAlias,
             character: cleanChar,
+            avatar_url: avatarUrl,
             ip: params.ip,
             user_agent: cleanUa,
             first_seen: now,
             last_seen: now,
           }),
         });
+        rememberUser(cleanAlias, cleanChar);
+        return { alias: cleanAlias, character: cleanChar };
       }
-      return;
     } catch {
       // Fallback to SQL database if Supabase fails
     }
   }
 
   await ensureLocalSqlSchema();
+  const localAvatar = buildAvatarUrl(null, cleanChar);
   await radioBatch(
     [
       [
-        `INSERT INTO users (visitor, alias, character, ip, user_agent, first_seen, last_seen)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO users (visitor, alias, character, avatar_url, ip, user_agent, first_seen, last_seen)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(visitor) DO UPDATE SET
            alias = CASE WHEN ? != '' THEN excluded.alias ELSE users.alias END,
            character = CASE WHEN ? != '' THEN excluded.character ELSE users.character END,
+           avatar_url = CASE WHEN ? != '' THEN excluded.avatar_url ELSE users.avatar_url END,
            ip = excluded.ip,
            user_agent = excluded.user_agent,
            last_seen = excluded.last_seen`,
@@ -317,17 +387,29 @@ export async function storeUpsertUser(params: {
           params.visitor,
           cleanAlias,
           cleanChar,
+          localAvatar,
           params.ip,
           cleanUa,
           now,
           now,
-          params.alias?.trim() || "",
-          params.character?.trim() || "",
+          hasExplicitAlias ? cleanAlias : "",
+          hasExplicitChar ? cleanChar : "",
+          hasExplicitChar ? localAvatar : "",
         ],
       ],
+      ...(hasExplicitChar
+        ? ([
+            [
+              "UPDATE messages SET character=?, avatar_url=? WHERE visitor=?",
+              [cleanChar, localAvatar, params.visitor],
+            ],
+          ] as RadioStatement[])
+        : []),
     ],
     "write",
   ).catch(() => null);
+  rememberUser(cleanAlias, cleanChar);
+  return { alias: cleanAlias, character: cleanChar };
 }
 
 async function sbPruneMessages(creds: SupabaseCredentials, kind: "chat" | "request") {
@@ -368,11 +450,11 @@ export async function storeSnapshot() {
       const [chat, requests, statsRows] = await Promise.all([
         sbRest<StoredMessage[]>(
           creds,
-          `messages?kind=eq.chat&select=id,nonce,alias,kind,body,artist,sent&order=id.desc&limit=${MAX_MESSAGES}`,
+          `messages?kind=eq.chat&select=id,nonce,alias,character,avatar_url,kind,body,artist,sent&order=id.desc&limit=${MAX_MESSAGES}`,
         ),
         sbRest<StoredMessage[]>(
           creds,
-          `messages?kind=eq.request&select=id,nonce,alias,kind,body,artist,sent&order=id.desc&limit=${MAX_MESSAGES}`,
+          `messages?kind=eq.request&select=id,nonce,alias,character,avatar_url,kind,body,artist,sent&order=id.desc&limit=${MAX_MESSAGES}`,
         ),
         sbRpc<{
           real_connected: number;
@@ -386,8 +468,8 @@ export async function storeSnapshot() {
       ]);
       const stats = statsRows[0];
       return {
-        messages: chat.reverse(),
-        requests: requests.reverse(),
+        messages: chat.reverse().map((m) => ({ ...m, character: normalizeCharacter(m.character) })),
+        requests: requests.reverse().map((m) => ({ ...m, character: normalizeCharacter(m.character) })),
         connected: Math.max(1, Number(stats?.connected ?? ONLINE_DEFAULT_BASE)),
         listeners: Number(stats?.real_listeners ?? 0),
         likes: Number(stats?.likes_count ?? BASE_STATION_LIKES),
@@ -399,7 +481,7 @@ export async function storeSnapshot() {
   }
 
   await ensureLocalSqlSchema();
-  const columns = "id, nonce, alias, kind, body, artist, sent";
+  const columns = "id, nonce, alias, character, avatar_url, kind, body, artist, sent";
   const recent = `SELECT ${columns} FROM messages WHERE kind=? ORDER BY id DESC LIMIT ${MAX_MESSAGES}`;
   const [chat, requests, online, counterRows] = await radioBatch(
     [
@@ -424,8 +506,12 @@ export async function storeSnapshot() {
   const onlineBase = Math.min(upperBase, Math.max(onlineMin, Number(counter?.online_base ?? ONLINE_DEFAULT_BASE)));
   const likesCount = Number(counter?.likes_count ?? BASE_STATION_LIKES);
   return {
-    messages: (chat as unknown as StoredMessage[]).reverse(),
-    requests: (requests as unknown as StoredMessage[]).reverse(),
+    messages: (chat as unknown as StoredMessage[])
+      .reverse()
+      .map((m) => ({ ...m, character: normalizeCharacter(m.character) })),
+    requests: (requests as unknown as StoredMessage[])
+      .reverse()
+      .map((m) => ({ ...m, character: normalizeCharacter(m.character) })),
     connected: onlineBase + realConnected,
     listeners: realListeners,
     likes: likesCount,
@@ -441,7 +527,7 @@ export async function storePresence(params: {
   alias?: string;
   character?: string;
   leave?: boolean;
-}) {
+}): Promise<{ alias: string; character: CharacterProfileId } | null> {
   const now = Date.now();
   const creds = getSupabaseCredentials();
 
@@ -453,10 +539,14 @@ export async function storePresence(params: {
           `presence?connection=eq.${encodeURIComponent(params.tab)}&visitor=eq.${encodeURIComponent(params.visitor)}`,
           { method: "DELETE" },
         );
-        return;
+        return null;
       }
-      await Promise.all([
-        sbRest(creds, `presence?seen=lt.${now - 45000}`, { method: "DELETE" }),
+      const shouldCleanup = now - lastPresenceCleanupAt >= 15_000;
+      if (shouldCleanup) lastPresenceCleanupAt = now;
+      const [, , profile] = await Promise.all([
+        shouldCleanup
+          ? sbRest(creds, `presence?seen=lt.${now - 45000}`, { method: "DELETE" })
+          : Promise.resolve(),
         sbRest(creds, "presence?on_conflict=connection", {
           method: "POST",
           prefer: "resolution=merge-duplicates,return=minimal",
@@ -477,7 +567,7 @@ export async function storePresence(params: {
           now,
         }),
       ]);
-      return;
+      return profile;
     } catch (err) {
       console.error("[supabase-store] storePresence error:", err);
       // Fallback to SQL database
@@ -496,7 +586,7 @@ export async function storePresence(params: {
       "write",
     );
     await syncLocalOnlineCounter(now);
-    return;
+    return null;
   }
 
   await radioBatch(
@@ -509,7 +599,7 @@ export async function storePresence(params: {
     ],
     "write",
   );
-  await Promise.all([
+  const [, profile] = await Promise.all([
     syncLocalOnlineCounter(now),
     storeUpsertUser({
       visitor: params.visitor,
@@ -520,6 +610,7 @@ export async function storePresence(params: {
       now,
     }),
   ]);
+  return profile;
 }
 
 export async function storeChatMessage(params: {
@@ -535,16 +626,21 @@ export async function storeChatMessage(params: {
 }): Promise<{ ok: true; message: StoredMessage } | { ok: false; rateLimited: boolean }> {
   const now = Date.now();
   const artist = params.artist || "";
+  const cleanChar = normalizeCharacter(params.character);
   const creds = getSupabaseCredentials();
+  const avatarUrl = buildAvatarUrl(creds, cleanChar);
 
   if (creds) {
     try {
       const existing = await sbRest<StoredMessage[]>(
         creds,
-        `messages?nonce=eq.${encodeURIComponent(params.nonce)}&visitor=eq.${encodeURIComponent(params.visitor)}&select=id,nonce,alias,kind,body,artist,sent&limit=1`,
+        `messages?nonce=eq.${encodeURIComponent(params.nonce)}&visitor=eq.${encodeURIComponent(params.visitor)}&select=id,nonce,alias,character,avatar_url,kind,body,artist,sent&limit=1`,
       );
       if (existing.length > 0) {
-        return { ok: true, message: existing[0] };
+        return {
+          ok: true,
+          message: { ...existing[0], character: normalizeCharacter(existing[0].character) },
+        };
       }
       const recentFromVisitor = await sbRest<{ id: number }[]>(
         creds,
@@ -555,7 +651,7 @@ export async function storeChatMessage(params: {
       }
       const inserted = await sbRest<StoredMessage[]>(
         creds,
-        "messages?select=id,nonce,alias,kind,body,artist,sent",
+        "messages?select=id,nonce,alias,character,avatar_url,kind,body,artist,sent",
         {
           method: "POST",
           prefer: "return=representation",
@@ -563,6 +659,8 @@ export async function storeChatMessage(params: {
             nonce: params.nonce,
             visitor: params.visitor,
             alias: params.alias,
+            character: cleanChar,
+            avatar_url: avatarUrl,
             ip: params.ip,
             kind: params.kind,
             body: params.body,
@@ -576,21 +674,25 @@ export async function storeChatMessage(params: {
         storeUpsertUser({
           visitor: params.visitor,
           alias: params.alias,
-          character: params.character,
+          character: cleanChar,
           ip: params.ip,
           userAgent: params.userAgent,
           now,
         }),
       ]).catch(() => null);
-      const saved = inserted[0] || {
-        id: now,
-        nonce: params.nonce,
-        alias: params.alias,
-        kind: params.kind,
-        body: params.body,
-        artist,
-        sent: now,
-      };
+      const saved = inserted[0]
+        ? { ...inserted[0], character: normalizeCharacter(inserted[0].character) }
+        : {
+            id: now,
+            nonce: params.nonce,
+            alias: params.alias,
+            character: cleanChar,
+            avatar_url: avatarUrl,
+            kind: params.kind,
+            body: params.body,
+            artist,
+            sent: now,
+          };
       return { ok: true, message: saved };
     } catch {
       // Fallback to SQL database
@@ -598,14 +700,17 @@ export async function storeChatMessage(params: {
   }
 
   await ensureLocalSqlSchema();
+  const localAvatar = buildAvatarUrl(null, cleanChar);
   const [, matching] = await radioBatch(
     [
       [
-        "INSERT INTO messages (nonce, visitor, alias, ip, kind, body, artist, sent) SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM messages WHERE visitor=? AND sent>?) ON CONFLICT(nonce) DO NOTHING",
+        "INSERT INTO messages (nonce, visitor, alias, character, avatar_url, ip, kind, body, artist, sent) SELECT ?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM messages WHERE visitor=? AND sent>?) ON CONFLICT(nonce) DO NOTHING",
         [
           params.nonce,
           params.visitor,
           params.alias,
+          cleanChar,
+          localAvatar,
           params.ip,
           params.kind,
           params.body,
@@ -616,7 +721,7 @@ export async function storeChatMessage(params: {
         ],
       ],
       [
-        "SELECT id, nonce, alias, kind, body, artist, sent FROM messages WHERE nonce=? AND visitor=?",
+        "SELECT id, nonce, alias, character, avatar_url, kind, body, artist, sent FROM messages WHERE nonce=? AND visitor=?",
         [params.nonce, params.visitor],
       ],
       [
@@ -945,6 +1050,13 @@ export async function storeVerifyPayment(
       if (!updated.length) return false;
       const payment = updated[0];
 
+      const userRows = await sbRest<{ character: string }[]>(
+        creds,
+        `users?visitor=eq.${encodeURIComponent(payment.visitor)}&select=character&limit=1`,
+      ).catch(() => []);
+      const reqChar = normalizeCharacter(userRows[0]?.character);
+      const reqAvatar = buildAvatarUrl(creds, reqChar);
+
       // Note: We intentionally keep receipt_parts and receipt_url stored in Supabase
       await sbRest(creds, "messages?on_conflict=nonce", {
         method: "POST",
@@ -953,6 +1065,8 @@ export async function storeVerifyPayment(
           nonce: "payment:" + payment.id,
           visitor: payment.visitor,
           alias: payment.alias,
+          character: reqChar,
+          avatar_url: reqAvatar,
           ip: payment.ip || "",
           kind: "request",
           body: payment.song,
@@ -976,8 +1090,8 @@ export async function storeVerifyPayment(
       [reference, id, method, expected, upload, reference],
     ],
     [
-      `INSERT INTO messages (nonce, visitor, alias, ip, kind, body, artist, sent)
-       SELECT 'payment:' || id, visitor, alias, COALESCE(ip, ''), 'request', song, artist, ? FROM payments
+      `INSERT INTO messages (nonce, visitor, alias, character, ip, kind, body, artist, sent)
+       SELECT 'payment:' || id, visitor, alias, COALESCE((SELECT character FROM users WHERE users.visitor = payments.visitor), 'perfil-1'), COALESCE(ip, ''), 'request', song, artist, ? FROM payments
        WHERE id=? AND status='verified' AND reference=? ON CONFLICT(nonce) DO NOTHING`,
       [now, id, reference],
     ],
@@ -1214,6 +1328,28 @@ async function syncLocalOnlineCounter(now: number) {
     ],
     "write",
   ).catch(() => null);
+}
+
+export async function storeGetVisitorLiked(visitor: string | null): Promise<boolean> {
+  if (!visitor) return false;
+  const creds = getSupabaseCredentials();
+  if (creds) {
+    try {
+      const mineRows = await sbRest<{ liked: boolean }[]>(
+        creds,
+        `station_likes?visitor=eq.${encodeURIComponent(visitor)}&select=liked&limit=1`,
+      );
+      return Boolean(mineRows[0]?.liked);
+    } catch {
+      // Fallback to SQL
+    }
+  }
+  await ensureLocalSqlSchema();
+  const [mineRows] = await radioBatch(
+    [["SELECT liked FROM station_likes WHERE visitor=?", [visitor]]],
+    "read",
+  );
+  return Boolean((mineRows[0] as Record<string, unknown>)?.liked);
 }
 
 export async function storeGetStationLikes(
@@ -1457,6 +1593,44 @@ export async function storeGetStationSchedule(): Promise<StationSchedule> {
   };
 }
 
+let cachedPlaylistState: {
+  tracks: StationTrack[];
+  schedule: StationSchedule;
+  at: number;
+} | null = null;
+let inflightPlaylistState: Promise<{
+  tracks: StationTrack[];
+  schedule: StationSchedule;
+}> | null = null;
+
+export function invalidatePlaylistCache() {
+  cachedPlaylistState = null;
+}
+
+export async function storeGetStationPlaylistState(): Promise<{
+  tracks: StationTrack[];
+  schedule: StationSchedule;
+}> {
+  const now = Date.now();
+  if (cachedPlaylistState && now - cachedPlaylistState.at < 3000) {
+    return cachedPlaylistState;
+  }
+  if (inflightPlaylistState) return inflightPlaylistState;
+  inflightPlaylistState = Promise.all([
+    storeListStationTracks({ activeOnly: true }),
+    storeGetStationSchedule(),
+  ])
+    .then(([tracks, schedule]) => {
+      const next = { tracks, schedule, at: Date.now() };
+      cachedPlaylistState = next;
+      return next;
+    })
+    .finally(() => {
+      inflightPlaylistState = null;
+    });
+  return inflightPlaylistState;
+}
+
 export async function storeUpdateStationSchedule(params: {
   locucionEvery: number;
   resetEpoch?: boolean;
@@ -1485,6 +1659,7 @@ export async function storeUpdateStationSchedule(params: {
           updated_at: now,
         }),
       });
+      invalidatePlaylistCache();
       return {
         station: "cocoteo-fm",
         locucion_every: every,
@@ -1513,6 +1688,7 @@ export async function storeUpdateStationSchedule(params: {
     ],
     "write",
   );
+  invalidatePlaylistCache();
   return {
     station: "cocoteo-fm",
     locucion_every: every,
@@ -1568,6 +1744,7 @@ export async function storeCreateStationTrack(params: {
           body: JSON.stringify(track),
         },
       );
+      invalidatePlaylistCache();
       return inserted[0] ? normalizeTrackRow(inserted[0]) : track;
     } catch (err) {
       console.error("[supabase-store] storeCreateStationTrack error:", err);
@@ -1598,6 +1775,7 @@ export async function storeCreateStationTrack(params: {
     ],
     "write",
   );
+  invalidatePlaylistCache();
   return track;
 }
 
@@ -1638,6 +1816,7 @@ export async function storeUpdateStationTrack(
           body: JSON.stringify(payload),
         },
       );
+      invalidatePlaylistCache();
       return updated[0] ? normalizeTrackRow(updated[0]) : null;
     } catch (err) {
       console.error("[supabase-store] storeUpdateStationTrack error:", err);
@@ -1656,6 +1835,7 @@ export async function storeUpdateStationTrack(
     [[`UPDATE station_tracks SET ${sets.join(", ")} WHERE id=?`, args]],
     "write",
   );
+  invalidatePlaylistCache();
   const [rows] = await radioBatch(
     [
       [
@@ -1682,6 +1862,7 @@ export async function storeReorderStationTracks(orderedIds: string[]): Promise<v
           }),
         ),
       );
+      invalidatePlaylistCache();
       return;
     } catch (err) {
       console.error("[supabase-store] storeReorderStationTracks error:", err);
@@ -1696,6 +1877,7 @@ export async function storeReorderStationTracks(orderedIds: string[]): Promise<v
     ]),
     "write",
   );
+  invalidatePlaylistCache();
 }
 
 export async function storeDeleteStationTrack(id: string): Promise<boolean> {
@@ -1725,6 +1907,7 @@ export async function storeDeleteStationTrack(id: string): Promise<boolean> {
           await sbDeleteStationAudioObject(creds, artPath);
         }
       }
+      invalidatePlaylistCache();
       return true;
     } catch (err) {
       console.error("[supabase-store] storeDeleteStationTrack error:", err);
@@ -1733,5 +1916,6 @@ export async function storeDeleteStationTrack(id: string): Promise<boolean> {
 
   await ensureLocalSqlSchema();
   await radioBatch([["DELETE FROM station_tracks WHERE id=?", [id]]], "write");
+  invalidatePlaylistCache();
   return true;
 }

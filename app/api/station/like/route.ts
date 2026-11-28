@@ -1,4 +1,4 @@
-import { clientIp, json, sameOrigin, uidPattern, visitorId } from "@/lib/radio-server";
+import { clientIp, invalidateSnapshotCache, json, sameOrigin, uidPattern, visitorId } from "@/lib/radio-server";
 import { storeGetStationLikes, storeSetStationLike } from "@/lib/supabase-store";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +22,7 @@ export async function POST(request: Request) {
     ip,
     liked: data.liked,
   });
+  invalidateSnapshotCache();
 
   const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
   const headers: Record<string, string> = current

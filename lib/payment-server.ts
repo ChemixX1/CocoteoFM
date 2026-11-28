@@ -1,5 +1,6 @@
 import { stationConfig } from "#radio-runtime";
 import type { Payment } from "./payment";
+import { invalidateSnapshotCache } from "./radio-server";
 import { storeGetPayment, storeVerifyPayment } from "./supabase-store";
 
 export function paypalSettings() {
@@ -28,5 +29,7 @@ export async function visitorPayment(id: string, visitor: string, origin: string
 }
 
 export async function verifyPayment(id: string, method: string, transaction: string, upload = "") {
-  return storeVerifyPayment(id, method, transaction, upload);
+  const verified = await storeVerifyPayment(id, method, transaction, upload);
+  if (verified) invalidateSnapshotCache();
+  return verified;
 }

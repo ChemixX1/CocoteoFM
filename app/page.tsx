@@ -1,7 +1,7 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { ChevronDown, Radio, ShoppingBag } from "lucide-react";
-import { MobileNavToggle, mobileNavDelay, useMobileMenu } from "@/components/mobile-nav";
+import { MobileNavToggle, useMobileMenu } from "@/components/mobile-nav";
 import { GameShelf, JumpIntoOnline, RockstarStore } from "./rockstar-sections";
 import Player from "./player";
 import Chat from "./chat";
@@ -10,18 +10,91 @@ import { type Lang, translations } from "@/lib/i18n";
 import { siteUrl } from "@/lib/site-url";
 
 const gta = "https://www.rockstargames.com/VI";
-export default function Home() {
+
+const RadioHero = memo(function RadioHero({ lang }: { lang: Lang }) {
   const [playing, setPlaying] = useState(false);
+  const [inView, setInView] = useState(true);
+  const heroRef = useRef<HTMLElement>(null);
+  const channel = useRoom(playing);
+  const t = translations[lang];
+
+  useEffect(() => {
+    const el = heroRef.current;
+    if (!el || !("IntersectionObserver" in window)) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setInView(entry.isIntersecting);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <section
+      ref={heroRef}
+      className="radio-hero"
+      aria-labelledby="station-title"
+      data-inview={inView ? "true" : "false"}
+    >
+      <picture style={{ display: "contents" }}>
+        <source media="(max-width: 520px)" srcSet="/art/hero-sunset-phone.webp" />
+        <source media="(max-width: 860px)" srcSet="/art/hero-sunset-tablet.webp" />
+        <img
+          className="scene-image"
+          src="/art/hero-sunset.webp"
+          srcSet="/art/hero-sunset-1200.webp 1200w, /art/hero-sunset.webp 1672w"
+          sizes="100vw"
+          width={1672}
+          height={941}
+          alt=""
+          fetchPriority="high"
+          decoding="async"
+          draggable={false}
+        />
+      </picture>
+      <div className="hero-inner wrap">
+        <div className="broadcast-stage">
+          <div className="station-column">
+            <div className="location hero-location">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M11 9.86V16L12 18L13 16V9.86C14.72 9.41 16 7.86 16 6C16 3.79 14.21 2 12 2C9.79 2 8 3.79 8 6C8 7.86 9.28 9.41 11 9.86ZM12 4C13.1 4 14 4.9 14 6C14 7.1 13.1 8 12 8C10.9 8 10 7.1 10 6C10 4.9 10.9 4 12 4Z"
+                  fill="currentColor"
+                />
+                <path
+                  d="M15 14.17V16.18C18.29 16.59 20 17.59 20 18C20 18.51 17.25 20 12 20C6.75 20 4 18.51 4 18C4 17.6 5.71 16.59 9 16.18V14.17C5.25 14.59 2 15.83 2 18C2 20.75 7.18 22 12 22C16.82 22 22 20.75 22 18C22 15.82 18.75 14.59 15 14.17Z"
+                  fill="currentColor"
+                />
+              </svg>
+              {t.hero.location}
+            </div>
+            <Player
+              onPlaying={setPlaying}
+              lang={lang}
+              liveLikes={channel.room?.likes}
+              initialLiked={channel.liked}
+            />
+          </div>
+          <Chat channel={channel} lang={lang} />
+          <p className="station-description">
+            <strong>{t.hero.stationStrong}</strong>{" "}
+            {t.hero.stationBody}
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+});
+
+export default function Home() {
   const [lang, setLang] = useState<Lang>("es");
   const [radiosOpen, setRadiosOpen] = useState(false);
   const [mobileRadiosOpen, setMobileRadiosOpen] = useState(false);
+  const atmosphereRef = useRef<HTMLDivElement>(null);
   const mobileMenu = useMobileMenu({
     breakpoint: 860,
+    durationMs: 220,
     onAfterClose: () => setMobileRadiosOpen(false),
   });
-  const channel = useRoom(playing);
-  const shellRef = useRef<HTMLDivElement>(null);
-  const heroRef = useRef<HTMLElement>(null);
   const t = translations[lang];
   const stations = [
     "Flash FM",
@@ -39,35 +112,53 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    // Browsers supporting CSS scroll-driven view() + timeline-scope run fade-hero on the GPU compositor with zero JS.
+    if (
+      typeof CSS !== "undefined" &&
+      CSS.supports("animation-timeline", "view()") &&
+      CSS.supports("timeline-scope", "--hero")
+    ) {
+      return;
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const atmosphere = atmosphereRef.current;
+    const hero = document.querySelector<HTMLElement>(".radio-hero");
+    if (!atmosphere || !hero) return;
+    let limit = Math.max(260, hero.offsetHeight * 0.78);
+    let lastValue = "";
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const progress = Math.min(1, Math.max(0, window.scrollY / limit));
+      const next = progress.toFixed(3);
+      if (next === lastValue) return;
+      lastValue = next;
+      atmosphere.style.setProperty("--hero-scroll", next);
+      hero.style.setProperty("--hero-scroll", next);
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    const ro = new ResizeObserver(() => {
+      limit = Math.max(260, hero.offsetHeight * 0.78);
+      onScroll();
+    });
+    ro.observe(hero);
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      ro.disconnect();
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+
+  useEffect(() => {
     document.documentElement.lang = lang;
     document.title = t.meta.title;
     const metaDesc = document.querySelector('meta[name="description"]');
     if (metaDesc) metaDesc.setAttribute("content", t.meta.description);
   }, [lang, t.meta.description, t.meta.title]);
-
-  useEffect(() => {
-    const shell = shellRef.current;
-    const hero = heroRef.current;
-    if (!shell || !hero) return;
-    let raf = 0;
-    const update = () => {
-      raf = 0;
-      const limit = Math.max(260, hero.offsetHeight * 0.78);
-      const progress = Math.min(1, Math.max(0, window.scrollY / limit));
-      shell.style.setProperty("--hero-scroll", progress.toFixed(4));
-    };
-    const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(update);
-    };
-    update();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll, { passive: true });
-    return () => {
-      if (raf) cancelAnimationFrame(raf);
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
-    };
-  }, []);
 
   function toggleLang() {
     setLang((prev) => {
@@ -91,11 +182,11 @@ export default function Home() {
         <div className="wrap header-inner">
           <div className="header-brand">
             <a className="identity" href={gta} target="_blank" rel="noreferrer" aria-label={t.nav.siteAria} draggable={false}>
-              <img className="gta-logo" src="/art/gta-vi.png" alt="Grand Theft Auto VI" draggable={false} />
+              <img className="gta-logo" src="/art/gta-vi.webp" width={320} height={214} decoding="async" alt="Grand Theft Auto VI" draggable={false} />
             </a>
             <span className="brand-divider" aria-hidden="true" />
             <h1 id="station-title" className="nav-brand-logo">
-              <img className="cocoteo-logo" src="/art/cocoteo_fm_arqueado.svg" alt="Cocoteo FM" draggable={false} />
+              <img className="cocoteo-logo" src="/art/cocoteo_fm_arqueado.svg" width={173} height={48} decoding="async" alt="Cocoteo FM" draggable={false} />
             </h1>
           </div>
           <nav className="header-nav" aria-label={t.nav.navAria}>
@@ -188,7 +279,6 @@ export default function Home() {
             <div
               className="p1-mobile-nav-group"
               data-visible={mobileMenu.visible ? "true" : "false"}
-              style={mobileNavDelay(0, mobileMenu.visible)}
             >
               <button
                 type="button"
@@ -227,7 +317,6 @@ export default function Home() {
             <a
               className="p1-mobile-nav-link"
               data-visible={mobileMenu.visible ? "true" : "false"}
-              style={mobileNavDelay(1, mobileMenu.visible)}
               href="https://www.rockstargames.com/downloads"
               target="_blank"
               rel="noreferrer"
@@ -238,7 +327,6 @@ export default function Home() {
             <a
               className="p1-mobile-nav-link"
               data-visible={mobileMenu.visible ? "true" : "false"}
-              style={mobileNavDelay(2, mobileMenu.visible)}
               href="https://store.rockstargames.com/"
               target="_blank"
               rel="noreferrer"
@@ -249,7 +337,6 @@ export default function Home() {
             <a
               className="p1-mobile-nav-link"
               data-visible={mobileMenu.visible ? "true" : "false"}
-              style={mobileNavDelay(3, mobileMenu.visible)}
               href="https://support.rockstargames.com/"
               target="_blank"
               rel="noreferrer"
@@ -260,7 +347,6 @@ export default function Home() {
             <div
               className="p1-mobile-cta-wrap"
               data-visible={mobileMenu.visible ? "true" : "false"}
-              style={mobileNavDelay(4, mobileMenu.visible)}
             >
               <a
                 className="buy-link p1-mobile-buy-link"
@@ -276,7 +362,6 @@ export default function Home() {
           <div
             className="p1-mobile-bottom"
             data-visible={mobileMenu.visible ? "true" : "false"}
-            style={mobileNavDelay(5, mobileMenu.visible)}
           >
             <button
               type="button"
@@ -300,37 +385,10 @@ export default function Home() {
           </div>
         </nav>
       ) : null}
-      <div ref={shellRef} className="page-shell">
-        <div className="page-atmosphere" aria-hidden="true" />
+      <div className="page-shell">
+        <div ref={atmosphereRef} className="page-atmosphere" aria-hidden="true" />
         <main>
-          <section ref={heroRef} className="radio-hero" aria-labelledby="station-title">
-            <img className="scene-image" src="/art/hero-sunset.png" alt="" fetchPriority="high" draggable={false} />
-            <div className="hero-inner wrap">
-              <div className="broadcast-stage">
-                <div className="station-column">
-                  <div className="location hero-location">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <path
-                        d="M11 9.86V16L12 18L13 16V9.86C14.72 9.41 16 7.86 16 6C16 3.79 14.21 2 12 2C9.79 2 8 3.79 8 6C8 7.86 9.28 9.41 11 9.86ZM12 4C13.1 4 14 4.9 14 6C14 7.1 13.1 8 12 8C10.9 8 10 7.1 10 6C10 4.9 10.9 4 12 4Z"
-                        fill="currentColor"
-                      />
-                      <path
-                        d="M15 14.17V16.18C18.29 16.59 20 17.59 20 18C20 18.51 17.25 20 12 20C6.75 20 4 18.51 4 18C4 17.6 5.71 16.59 9 16.18V14.17C5.25 14.59 2 15.83 2 18C2 20.75 7.18 22 12 22C16.82 22 22 20.75 22 18C22 15.82 18.75 14.59 15 14.17Z"
-                        fill="currentColor"
-                      />
-                    </svg>
-                    {t.hero.location}
-                  </div>
-                  <Player onPlaying={setPlaying} lang={lang} liveLikes={channel.room?.likes} />
-                </div>
-                <Chat channel={channel} lang={lang} />
-                <p className="station-description">
-                  <strong>{t.hero.stationStrong}</strong>{" "}
-                  {t.hero.stationBody}
-                </p>
-              </div>
-            </div>
-          </section>
+          <RadioHero lang={lang} />
           <JumpIntoOnline lang={lang} />
           <RockstarStore lang={lang} />
         </main>

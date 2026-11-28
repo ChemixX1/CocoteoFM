@@ -1,6 +1,6 @@
 @font-face {
   font-family: "DM Sans";
-  src: url("/fonts/dm-sans.ttf") format("truetype");
+  src: url("/fonts/dm-sans.woff2") format("woff2");
   font-weight: 100 1000;
   font-display: swap;
 }
@@ -911,6 +911,20 @@ p {
   );
 }
 
+@keyframes fade-hero { to { opacity: 0; } }
+@supports (animation-timeline: view()) and (timeline-scope: --hero) {
+  @media (prefers-reduced-motion: no-preference) {
+    .page-shell { timeline-scope: --hero; }
+    .radio-hero { view-timeline-name: --hero; }
+    .scene-image, .page-atmosphere, .radio-hero::before {
+      opacity: 1;
+      animation: fade-hero linear both;
+      animation-timeline: --hero;
+      animation-range: exit 0% exit 78%;
+    }
+  }
+}
+
 @media (max-width: 960px) {
   .gta-logo { width: 66px; height: 48px; }
   .header-nav { gap: 5px; }
@@ -1018,6 +1032,11 @@ button.p1-nav-toggle:focus-visible {
   --p1-accent: linear-gradient(90deg, #38bdf8, #818cf8);
   --p1-backdrop: blur(24px) grayscale(100%);
   background: rgb(0 0 0 / 76%);
+}
+.p1-mobile-nav-web {
+  --p1-backdrop: none;
+  background: rgb(22 17 26 / 98%);
+  transition-duration: 220ms;
 }
 @media (max-width: 860px) {
   .p1-mobile-nav {
@@ -1614,8 +1633,8 @@ button.p1-nav-toggle:focus-visible {
   animation: live-pulse 1.9s ease-in-out infinite;
 }
 @keyframes live-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); box-shadow: 0 0 8px #ff1128, 0 0 16px rgba(255, 17, 40, 0.85); }
-  50% { opacity: 0.44; transform: scale(0.9); box-shadow: 0 0 4px #ff1128, 0 0 8px rgba(255, 17, 40, 0.45); }
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.44; transform: scale(0.9); }
 }
 .transport-aux,
 .transport-step,
@@ -1879,6 +1898,7 @@ button.p1-nav-toggle:focus-visible {
 .chat-glass .messages {
   padding: 8px 17px;
   scrollbar-color: #e5a2aa88 transparent;
+  contain: strict;
 }
 .chat-glass .empty {
   min-height: 96px;
@@ -2090,6 +2110,18 @@ button.p1-nav-toggle:focus-visible {
   display: block;
   transform-origin: 50% 80%;
   animation: rx-sway var(--rx-tempo) cubic-bezier(.32, 0, .38, 1) calc(var(--rx-i) * -170ms) infinite;
+}
+.messages .message:not(:nth-last-child(-n+6)) .rx-sprite {
+  animation: none;
+}
+.radio-hero[data-inview="false"] .live-dot,
+.radio-hero[data-inview="false"] .rx-sprite {
+  animation-play-state: paused;
+}
+@media (pointer: coarse) {
+  .quick-reactions .quick-reaction-btn:not(:active) .rx-sprite {
+    animation: none;
+  }
 }
 .rx-rose  { --rx-tempo: 1.35s; --rx-lean: -4deg; }
 .rx-bolt  { --rx-tempo: 1.05s; --rx-lean: 3deg; }
@@ -2686,7 +2718,7 @@ button.p1-nav-toggle:focus-visible {
   outline: 2px solid #ffcf8e;
   outline-offset: 2px;
 }
-.payment-tile svg {
+.payment-tile .payment-wordmark {
   display: block;
   max-width: 100%;
   height: auto;
@@ -2728,6 +2760,11 @@ button.p1-nav-toggle:focus-visible {
     height: 510px;
     height: clamp(480px, 64svh, 540px);
   }
+  .chat-glass::before, .transport-live, .transport-pulse-heart .pulse-heart-pill {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: linear-gradient(150deg, #261626e8, #341527e6 58%, #201521f0);
+  }
 }
 
 @media (min-width: 821px) and (max-width: 1000px) {
@@ -2742,11 +2779,13 @@ button.p1-nav-toggle:focus-visible {
   padding-bottom: clamp(46px, 5vw, 76px);
   background: transparent;
   color: #ffffff;
+  contain: layout style;
 }
 .rockstar-store {
   position: relative;
   z-index: 2;
   padding-block: clamp(32px, 3.8vw, 56px);
+  contain: layout style;
 }
 .rockstar-store, .game-shelf {
   position: relative;
@@ -2801,6 +2840,9 @@ button.p1-nav-toggle:focus-visible {
   overflow: hidden;
   border-radius: 10px;
   background: #16151a;
+}
+.online-card, .store-card {
+  contain: layout paint;
 }
 .online-card img {
   display: block;
@@ -2941,7 +2983,11 @@ button.p1-nav-toggle:focus-visible {
 }
 
 /* Rockstar Game Covers Shelf & English Legal Notice */
-.game-shelf { background: transparent; padding-top: clamp(20px, 2.6vw, 34px); }
+.game-shelf {
+  background: transparent;
+  padding-top: clamp(20px, 2.6vw, 34px);
+  contain: layout style;
+}
 .shelf-heading { justify-content: flex-end; margin-bottom: 12px; }
 .shelf-toggle {
   display: grid;
@@ -2960,13 +3006,14 @@ button.p1-nav-toggle:focus-visible {
   -webkit-mask-image: linear-gradient(to bottom, #000 32%, rgba(0, 0, 0, 0.5) 62%, transparent 99%);
   mask-image: linear-gradient(to bottom, #000 32%, rgba(0, 0, 0, 0.5) 62%, transparent 99%);
 }
-.shelf-window { overflow: hidden; }
+.shelf-window { overflow-x: auto; overscroll-behavior-x: contain; }
 .shelf-track {
   display: flex;
   width: max-content;
-  animation: covers-right 140s linear infinite;
 }
-.shelf-window:nth-child(2) .shelf-track {
+.shelf-rows[data-animated] .shelf-window { overflow: hidden; }
+.shelf-rows[data-animated] .shelf-track { animation: covers-right 140s linear infinite; }
+.shelf-rows[data-animated] .shelf-window:nth-child(2) .shelf-track {
   margin-left: calc(var(--cover-width) * -.5);
   animation-duration: 150s;
 }
@@ -2984,6 +3031,7 @@ button.p1-nav-toggle:focus-visible {
   aspect-ratio: 4 / 5;
   object-fit: cover;
   border-radius: 6px;
+  background: #16151a;
 }
 .shelf-footer {
   padding-block: clamp(24px, 3vw, 40px) clamp(28px, 3.5vw, 46px);
@@ -3006,7 +3054,6 @@ button.p1-nav-toggle:focus-visible {
 .shelf-footer a:hover {
   color: #a7a1ae;
 }
-.shelf-rows[data-paused="true"] .shelf-track { animation-play-state: paused; }
 @keyframes covers-right { from { transform: translateX(-50%); } to { transform: translateX(0); } }
 
 @media (max-width: 900px) {

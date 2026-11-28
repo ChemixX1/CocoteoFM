@@ -5,7 +5,8 @@
 create table if not exists public.users (
   visitor text primary key,
   alias text not null,
-  character text not null default 'perfil-1',
+  character text not null default 'perfil-1' check (character in ('perfil-1', 'perfil-2', 'perfil-3', 'perfil-4')),
+  avatar_url text not null default '',
   ip text not null default '',
   user_agent text not null default '',
   first_seen bigint not null,
@@ -20,6 +21,8 @@ create table if not exists public.messages (
   nonce text not null unique,
   visitor text not null,
   alias text not null,
+  character text not null default 'perfil-1' check (character in ('perfil-1', 'perfil-2', 'perfil-3', 'perfil-4')),
+  avatar_url text not null default '',
   ip text not null default '',
   kind text not null,
   body text not null,
@@ -483,3 +486,21 @@ drop policy if exists "station_audio_storage_delete" on storage.objects;
 create policy "station_audio_storage_delete" on storage.objects
   for delete to anon, authenticated
   using (bucket_id = 'station-audio');
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'avatars',
+  'avatars',
+  true,
+  1048576,
+  array['image/webp', 'image/png', 'image/jpeg']
+)
+on conflict (id) do update set
+  public = true,
+  file_size_limit = 1048576,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "avatars_storage_select" on storage.objects;
+create policy "avatars_storage_select" on storage.objects
+  for select to anon, authenticated
+  using (bucket_id = 'avatars');

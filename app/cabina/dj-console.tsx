@@ -92,7 +92,10 @@ export default function DjConsole({
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               className="cabina-gta-logo"
-              src="/art/gta-vi.png"
+              src="/art/gta-vi.webp"
+              width={320}
+              height={214}
+              decoding="async"
               alt="Grand Theft Auto VI"
               draggable={false}
             />
