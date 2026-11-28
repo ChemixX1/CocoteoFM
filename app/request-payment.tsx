@@ -82,11 +82,9 @@ export default function RequestPayment({ id, lang, onBack, onVerified }: {
   }, [id, revision, onVerified]);
 
   useEffect(() => {
-    if (!file?.type.startsWith("image/")) return;
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
+    if (!preview) return;
+    return () => URL.revokeObjectURL(preview);
+  }, [preview]);
 
   async function upload(event: React.FormEvent) {
     event.preventDefault();
@@ -105,6 +103,7 @@ export default function RequestPayment({ id, lang, onBack, onVerified }: {
         state = ((await response.json()) as Pick<Payment, "status">).status;
       }
       if (state !== "review" && state !== "verified") throw Error();
+      setPreview("");
       setFile(null);
       setPayment({ ...payment, status: state });
       setRevision(n => n + 1);
@@ -174,7 +173,7 @@ export default function RequestPayment({ id, lang, onBack, onVerified }: {
                 if (!next) return;
                 const valid = ["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(next.type) && next.size > 0 && next.size <= maxReceiptSize;
                 setUploadError(valid ? null : "format");
-                setPreview("");
+                setPreview(valid && next.type.startsWith("image/") ? URL.createObjectURL(next) : "");
                 setFile(valid ? next : null);
                 event.target.value = "";
               }} />

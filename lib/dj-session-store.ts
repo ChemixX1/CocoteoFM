@@ -4,13 +4,19 @@ export type Broadcast = {
   peers: Record<string, Offer>;
 };
 type Snapshot = { revision: number; live: Broadcast | null };
-let local: Snapshot = { revision: 0, live: null };
+const globalStore = globalThis as typeof globalThis & { __cocoteoDjLocal?: Snapshot };
+function getLocal(): Snapshot {
+  if (!globalStore.__cocoteoDjLocal) {
+    globalStore.__cocoteoDjLocal = { revision: 0, live: null };
+  }
+  return globalStore.__cocoteoDjLocal;
+}
 
 function sharedStore() {
-  if (!process.env.VERCEL) return null;
   const key = process.env.SUPABASE_ANON_KEY;
   const token = process.env.DJ_SIGNAL_TOKEN;
   const base = process.env.SUPABASE_URL;
+  if (!process.env.VERCEL && (!key || !token || !base)) return null;
   if (!key || !token || !base) throw new Error("Falta configurar la señal de cabina en Vercel.");
   return {
     url: new URL("/rest/v1/station_dj_state?id=eq.1&select=revision,live", base),
@@ -20,7 +26,7 @@ function sharedStore() {
 }
 export async function readDjState(): Promise<Snapshot> {
   const store = sharedStore();
-  let snapshot = structuredClone(local);
+  let snapshot = structuredClone(getLocal());
   if (store) {
     const res = await fetch(store.url, { headers:store.headers, cache:"no-store" });
     if (!res.ok) throw new Error("No se pudo leer el estado de emisión.");
@@ -39,8 +45,9 @@ export async function saveDjState(revision:number, live:Broadcast|null) {
   const store = sharedStore();
   const next = {revision: revision+1, live};
   if (!store) {
-    if (revision !== local.revision) return false;
-    local = next;
+    const current = getLocal();
+    if (revision !== current.revision) return false;
+    globalStore.__cocoteoDjLocal = next;
     return true;
   }
   store.url.searchParams.set("revision","eq."+revision);

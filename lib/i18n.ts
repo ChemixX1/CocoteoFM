@@ -23,10 +23,12 @@ export const translations = {
       buyGame: "Comprar juego",
       translateAria: "Traducir página al inglés",
       translateTitle: "Traducir al inglés",
+      menuOpenAria: "Abrir menú",
+      menuCloseAria: "Cerrar menú",
     },
     hero: {
       location: "UBICADOS EN LEONIDA",
-      stationStrong: "Cocoteo FM en vivo.",
+      stationStrong: "Cocoteo FM en vivo",
       stationBody: "Una radio de fans inspirada en Grand Theft Auto VI. Sintoniza la música latina de Vice City, descubre qué está sonando y pide tu canción en el chat.",
     },
     player: {
@@ -200,10 +202,12 @@ export const translations = {
       buyGame: "Buy Game",
       translateAria: "Translate page to Spanish",
       translateTitle: "Switch to Spanish",
+      menuOpenAria: "Open menu",
+      menuCloseAria: "Close menu",
     },
     hero: {
       location: "LOCATED IN LEONIDA",
-      stationStrong: "Cocoteo FM live.",
+      stationStrong: "Cocoteo FM live",
       stationBody: "A fan radio station inspired by Grand Theft Auto VI. Tune in to the Latin sounds of Vice City, see what’s playing and request a song in the chat.",
     },
     player: {

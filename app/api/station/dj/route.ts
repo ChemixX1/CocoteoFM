@@ -53,15 +53,31 @@ function change(snapshot:{live:Broadcast|null}, msg:z.infer<typeof commands>) {
   }
   if (msg.action === "start") {
     if (session && session.owner !== msg.owner) return json({error:"Otra cabina está emitiendo."}, 409);
-    snapshot.live = session ?? { id: crypto.randomUUID(), owner: msg.owner, title: msg.title,
-      artist: msg.artist, expires: Date.now()+15_000, peers: {} };
+    snapshot.live = session
+      ? { ...session, title: msg.title, artist: msg.artist, expires: Date.now() + 45_000 }
+      : { id: crypto.randomUUID(), owner: msg.owner, title: msg.title,
+          artist: msg.artist, expires: Date.now() + 45_000, peers: {} };
     return json({ id: snapshot.live.id });
   }
-  if (!session || session.owner !== msg.owner) return json({error:"La emisión ha terminado."}, 410);
+  if (msg.action === "pulse" && !session) {
+    snapshot.live = {
+      id: crypto.randomUUID(),
+      owner: msg.owner,
+      title: msg.title,
+      artist: msg.artist,
+      expires: Date.now() + 45_000,
+      peers: {},
+    };
+    return json({ offers: [] });
+  }
+  if (!session || session.owner !== msg.owner) {
+    if (msg.action === "stop") return json({ ok: true });
+    return json({error:"La emisión ha terminado."}, 410);
+  }
   if (msg.action === "stop") {
     snapshot.live = null;
   } else if (msg.action === "pulse") {
-    session.expires = Date.now() + 15_000;
+    session.expires = Date.now() + 45_000;
     session.title = msg.title;
     session.artist = msg.artist;
     return json({ offers: Object.entries(session.peers).filter(([, p]) => !p.answer)

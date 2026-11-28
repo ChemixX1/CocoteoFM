@@ -1,13 +1,12 @@
 "use client"
 
 import * as React from "react"
-import { ChevronDown, ChevronUp, Pause, Play } from "lucide-react"
+import { ChevronDown, ChevronUp, Pause, Play, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { Badge } from "@/vendor/mixcn/components/ui/badge"
 import { Button } from "@/vendor/mixcn/components/ui/button"
 import { Card, CardContent } from "@/vendor/mixcn/components/ui/card"
-import { Separator } from "@/vendor/mixcn/components/ui/separator"
 import { Fader } from "@/vendor/mixcn/components/dj/fader"
 import { JogWheel } from "@/vendor/mixcn/components/dj/jog-wheel"
 import { Waveform } from "@/vendor/mixcn/components/dj/waveform"
@@ -17,8 +16,6 @@ import type { DeckEngine } from "@/vendor/mixcn/lib/dj/deck-engine"
 import { formatBpm, formatPitch, formatTime } from "@/vendor/mixcn/lib/dj/format"
 import { HOT_CUE_COUNT, type DeckId } from "@/vendor/mixcn/lib/dj/types"
 import { cn } from "@/vendor/mixcn/lib/utils"
-import { radio } from "../../radio"
-import type { LibraryChoice } from "./track-library"
 
 const PITCH_RANGE = 20 // ±20%
 const LOOP_BARS = [
@@ -34,25 +31,13 @@ interface DeckProps {
   deckId: DeckId
   deck: DeckEngine
   otherDeck: DeckEngine
-  choices: LibraryChoice[]
+  autoDjRole?: "current" | "next"
+  onClear: (side: DeckId) => void
   className?: string
 }
 
-export function Deck({ deckId, deck, otherDeck, choices, className }: DeckProps) {
+export function Deck({ deckId, deck, otherDeck, autoDjRole, onClear, className }: DeckProps) {
   useDeckVersion(deck)
-  const [pending, setPending] = React.useState(false)
-  const selection = React.useRef(0)
-  async function chooseTrack(id: string) {
-    const version = ++selection.current
-    setPending(true)
-    try {
-      await radio.loadTrack(id, deckId)
-    } catch (error) {
-      if (version === selection.current) toast.error(error instanceof Error ? error.message : "No se pudo cargar la pista.")
-    } finally {
-      if (version === selection.current) setPending(false)
-    }
-  }
   const track = deck.track
   const pitchPercent = (deck.rate - 1) * 100
 
@@ -83,7 +68,7 @@ export function Deck({ deckId, deck, otherDeck, choices, className }: DeckProps)
     <Card className={cn("h-full gap-3 py-3", className)}>
       <CardContent className="flex h-full min-h-0 flex-col gap-2.5 px-4">
         {/* Track header */}
-        <div className="flex shrink-0 items-center justify-between gap-2">
+        <div className="flex shrink-0 items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <Badge
               variant={deckId === "A" ? "default" : "secondary"}
@@ -92,17 +77,35 @@ export function Deck({ deckId, deck, otherDeck, choices, className }: DeckProps)
               {deckId}
             </Badge>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">
-                {track ? track.title : "No track loaded"}
-              </p>
+              <div className="flex items-center gap-1.5">
+                <p className="truncate text-sm font-semibold">
+                  {track
+                    ? track.title
+                    : deck.loading
+                      ? autoDjRole === "next"
+                        ? "Preparando siguiente pista…"
+                        : "Cargando pista…"
+                      : autoDjRole === "next"
+                        ? "Preparando siguiente…"
+                        : "Plato vacío"}
+                </p>
+                {autoDjRole && (
+                  <Badge
+                    variant={autoDjRole === "current" ? "default" : "outline"}
+                    className="h-4 shrink-0 px-1.5 text-[9px] font-bold tracking-wider uppercase"
+                  >
+                    {autoDjRole === "current" ? "Actual" : "Siguiente"}
+                  </Badge>
+                )}
+              </div>
               <p className="truncate text-xs text-muted-foreground">
-                {track?.artist}
+                {track ? track.artist : "Selecciona una pista en la lista de abajo"}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-start gap-2.5">
             {track?.key && (
-              <Badge variant="outline" className="font-mono text-[10px]" title={`Key: ${track.key.name}`}>
+              <Badge variant="outline" className="mt-0.5 font-mono text-[10px]" title={`Key: ${track.key.name}`}>
                 {track.key.camelot} · {track.key.name}
               </Badge>
             )}
@@ -112,20 +115,26 @@ export function Deck({ deckId, deck, otherDeck, choices, className }: DeckProps)
               </p>
               <p className="text-[10px] tracking-wider text-muted-foreground uppercase">bpm</p>
             </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="-mt-1 -mr-1.5 size-8 shrink-0 text-white hover:text-white"
+              aria-label={`Limpiar música del plato ${deckId}`}
+              title={`Limpiar música del plato ${deckId}`}
+              disabled={!track && !deck.loading}
+              onClick={() => {
+                onClear(deckId)
+                toast(`Plato ${deckId} limpio`, {
+                  description: "Selecciona otra pista desde la lista de abajo.",
+                })
+              }}
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+            </Button>
           </div>
         </div>
 
-        <select
-          aria-label={`Elegir pista para el plato ${deckId}`}
-          aria-busy={pending}
-          className="w-full shrink-0 rounded-md border bg-background px-2 py-1 text-xs"
-          value=""
-          disabled={choices.length === 0}
-          onChange={event => void chooseTrack(event.target.value)}
-        >
-          <option value="" disabled>{pending ? "Cargando pista…" : `Elegir pista para ${deckId}…`}</option>
-          {choices.map(item => <option key={item.id} value={item.id}>{item.title} · {item.artist}</option>)}
-        </select>
         <WaveformZoom deck={deck} className="h-20 shrink-0" />
         <Waveform deck={deck} className="h-7 shrink-0" />
 
@@ -137,14 +146,17 @@ export function Deck({ deckId, deck, otherDeck, choices, className }: DeckProps)
             layout, so it can never get squeezed under the transport. */}
         <div
           className={cn(
-            "flex min-h-52 flex-1 items-stretch gap-3",
+            "platter-controls flex min-h-52 flex-1 items-stretch gap-3",
             deckId === "B" && "flex-row-reverse"
           )}
         >
           {/* Loop + beat-jump columns on the outer side of the platter */}
           <div
+            role="group"
+            aria-label={`Loop y salto del plato ${deckId}`}
+            tabIndex={0}
             className={cn(
-              "flex shrink-0 gap-1.5",
+              "platter-shortcuts flex shrink-0 gap-1.5",
               deckId === "B" && "flex-row-reverse"
             )}
           >

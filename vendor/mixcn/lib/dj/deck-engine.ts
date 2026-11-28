@@ -2,7 +2,9 @@ import { HOT_CUE_COUNT, type LoopRegion, type Track } from "./types"
 
 interface WorkletMessage {
   t: string
+  revision: number
   s?: number
+  rawPos?: number
   f?: number
 }
 
@@ -50,6 +52,8 @@ export class DeckEngine {
   private _slipMode = false
 
   private node: AudioWorkletNode | null = null
+  private trackRevision = 0
+  private pendingLoad: AbortController | null = null
   private pendingMessages: { msg: unknown; transfer?: Transferable[] }[] = []
 
   track: Track | null = null
@@ -60,10 +64,17 @@ export class DeckEngine {
   private _playing = false
   private _scratching = false
   private _rate = 1
+  private _trim = 1
+  private _eqLow = 0
+  private _eqMid = 0
+  private _eqHigh = 0
+  private _filter = 0
+  private _faderPosition = 1
   private _fader = 1
   private _xfade = 1
   private _startedAt = 0
   private posSeconds = 0
+  private rawPosFrames = 0
   private posFrame = 0
 
   /** Bumped on every state change; lets React subscribe cheaply. */
@@ -189,8 +200,10 @@ export class DeckEngine {
   }
 
   private onWorkletMessage(d: WorkletMessage) {
+    if (d.revision !== this.trackRevision || !this.track) return
     if (d.t === "pos" && d.s !== undefined) {
       this.posSeconds = d.s
+      if (d.rawPos !== undefined) this.rawPosFrames = d.rawPos
       if (d.f !== undefined) this.posFrame = d.f
     } else if (d.t === "ended") {
       this._playing = false
@@ -211,6 +224,30 @@ export class DeckEngine {
 
   get faderLevel() {
     return this._fader
+  }
+
+  get faderPosition() {
+    return this._faderPosition
+  }
+
+  get trimLevel() {
+    return this._trim
+  }
+
+  get eqLowLevel() {
+    return this._eqLow
+  }
+
+  get eqMidLevel() {
+    return this._eqMid
+  }
+
+  get eqHighLevel() {
+    return this._eqHigh
+  }
+
+  get filterLevel() {
+    return this._filter
   }
 
   get crossfadeGain() {
@@ -252,6 +289,11 @@ export class DeckEngine {
     return this.posFrame
   }
 
+  /** Buffer-frame position reported with `lastPosFrame`. */
+  get lastRawPosFrames(): number {
+    return this.rawPosFrames
+  }
+
   /**
    * Extrapolate this deck's playhead to a moment on the shared
    * audio-thread clock — lets two decks be compared sample-accurately.
@@ -263,36 +305,169 @@ export class DeckEngine {
 
   // ----- track loading -----
 
-  loadTrack(track: Track) {
+  get loading() {
+    return this.pendingLoad !== null
+  }
+
+  async prepareTrack(resolve: (signal: AbortSignal) => Promise<Track>) {
+    this.pendingLoad?.abort()
+    const load = new AbortController()
+    this.pendingLoad = load
+    this.emit()
+    try {
+      const track = await resolve(load.signal)
+      load.signal.throwIfAborted()
+      // Copy PCM channels asynchronously across frames so transferring to the
+      // AudioWorklet happens in O(1) without stalling the live audio/WebRTC thread.
+      const buf = track.buffer
+      const channels: ArrayBuffer[] = []
+      for (let c = 0; c < Math.min(buf.numberOfChannels, 2); c++) {
+        await new Promise((r) => setTimeout(r, 0))
+        load.signal.throwIfAborted()
+        const data = new Float32Array(buf.length)
+        buf.copyFromChannel(data, c)
+        channels.push(data.buffer)
+      }
+      this.pendingLoad = null
+      this.applyLoadedTrack(track, channels)
+    } finally {
+      if (this.pendingLoad === load) {
+        this.pendingLoad = null
+        this.emit()
+      }
+    }
+  }
+
+  private resetTransport(track: Track | null) {
+    this.pendingLoad?.abort()
+    this.pendingLoad = null
+    this.trackRevision++
     this.track = track
     this._playing = false
     this._scratching = false
     this.posSeconds = 0
+    this.rawPosFrames = 0
+    this.posFrame = 0
+    this._startedAt = 0
     this.cuePoint = 0
     this.loop = null
     this.hotCues = Array(HOT_CUE_COUNT).fill(null)
+  }
 
-    // Ship a copy of the PCM to the worklet (the original buffer may be
-    // loaded on the other deck too).
+  clearTrack() {
+    this.resetTransport(null)
+    this._rate = 1
+    this.post({ t: "clear", revision: this.trackRevision })
+    this.emit()
+  }
+
+  private applyLoadedTrack(track: Track, preparedChannels?: ArrayBuffer[]) {
+    this.resetTransport(track)
+    this._rate = 1
     const buf = track.buffer
-    const channels: ArrayBuffer[] = []
-    for (let c = 0; c < Math.min(buf.numberOfChannels, 2); c++) {
-      const data = new Float32Array(buf.length)
-      buf.copyFromChannel(data, c)
-      channels.push(data.buffer)
-    }
-    this.post({ t: "load", channels, length: buf.length, rate: buf.sampleRate }, channels)
+    const channels: ArrayBuffer[] =
+      preparedChannels ??
+      Array.from({ length: Math.min(buf.numberOfChannels, 2) }, (_, c) => {
+        const data = new Float32Array(buf.length)
+        buf.copyFromChannel(data, c)
+        return data.buffer
+      })
+    this.post(
+      { t: "load", revision: this.trackRevision, channels, length: buf.length, rate: buf.sampleRate },
+      channels
+    )
+    this.post({ t: "rate", rate: 1 })
     // Loudness normalization measured at analysis time.
     this.autoGain.gain.setTargetAtTime(track.gain || 1, this.ctx.currentTime, 0.01)
     this.updateFxTiming()
     this.emit()
   }
 
+  loadTrack(track: Track) {
+    this.applyLoadedTrack(track)
+  }
+
+  /**
+   * Sample-accurate handoff: clones the active track + live playhead from
+   * `source` onto this deck so AudioEngine can swap B -> A with zero glitch.
+   */
+  async adoptPlayingFrom(source: DeckEngine): Promise<boolean> {
+    const track = source.track
+    if (!track) return false
+    const buf = track.buffer
+    const channels: ArrayBuffer[] = []
+    for (let c = 0; c < Math.min(buf.numberOfChannels, 2); c++) {
+      await new Promise((r) => setTimeout(r, 0))
+      if (source.track !== track) return false
+      const data = new Float32Array(buf.length)
+      buf.copyFromChannel(data, c)
+      channels.push(data.buffer)
+    }
+
+    this.pendingLoad?.abort()
+    this.pendingLoad = null
+    this.trackRevision++
+    this.track = track
+    this._rate = source.rate
+    this._playing = source.playing
+    this._scratching = false
+    this._slipMode = false
+    this._startedAt = source.startedAt || Date.now()
+    this.posSeconds = source.position
+    this.rawPosFrames =
+      source.lastRawPosFrames > 0
+        ? source.lastRawPosFrames
+        : source.position * buf.sampleRate
+    this.posFrame = source.lastPosFrame
+    this.cuePoint = source.cuePoint
+    this.loop = null
+    this.hotCues = [...source.hotCues]
+
+    this.autoGain.gain.cancelScheduledValues(this.ctx.currentTime)
+    this.autoGain.gain.setValueAtTime(track.gain || 1, this.ctx.currentTime)
+    this.resetChannelProcessing()
+    this.setFader(1)
+
+    if (source.playing) {
+      this.post(
+        {
+          t: "handoff",
+          revision: this.trackRevision,
+          channels,
+          length: buf.length,
+          rate: buf.sampleRate,
+          refPos: this.rawPosFrames,
+          refFrame: source.lastPosFrame,
+          pitchRate: source.rate,
+        },
+        channels
+      )
+    } else {
+      this.post(
+        {
+          t: "load",
+          revision: this.trackRevision,
+          channels,
+          length: buf.length,
+          rate: buf.sampleRate,
+        },
+        channels
+      )
+      this.post({ t: "rate", rate: source.rate })
+      this.post({ t: "seek", s: source.position })
+    }
+    this.updateFxTiming()
+    this.emit()
+    return true
+  }
+
   // ----- transport -----
 
   async play() {
     if (!this.track || this._playing) return
+    const revision = this.trackRevision
     if (this.ctx.state === "suspended") await this.ctx.resume()
+    if (revision !== this.trackRevision) return
     if (this.posSeconds >= this.duration - 0.01) {
       this.posSeconds = 0
       this.post({ t: "seek", s: 0 })
@@ -339,6 +514,7 @@ export class DeckEngine {
     }
     this.post({ t: "seek", s: t })
     this.posSeconds = t
+    this.rawPosFrames = t * this.track.buffer.sampleRate
     this.emit()
   }
 
@@ -419,7 +595,9 @@ export class DeckEngine {
   /** Grab the record: playback now follows the platter exclusively. */
   async scratchBegin() {
     if (!this.track) return
+    const revision = this.trackRevision
     if (this.ctx.state === "suspended") await this.ctx.resume()
+    if (revision !== this.trackRevision) return
     this._scratching = true
     this.post({ t: "scratchOn" })
   }
@@ -571,45 +749,85 @@ export class DeckEngine {
   // ----- mixer controls -----
 
   setTrim(gain: number) {
-    this.trim.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.01)
+    const clamped = Math.min(1.5, Math.max(0, gain))
+    const changed = Math.abs(clamped - this._trim) >= 0.003
+    this._trim = clamped
+    this.trim.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.015)
+    if (changed) this.emit()
   }
 
   /** value in -1..1, mapped to dB (full kill at -1). */
   setEq(band: "low" | "mid" | "high", value: number) {
+    const clamped = Math.min(1, Math.max(-1, value))
+    const prev = band === "low" ? this._eqLow : band === "mid" ? this._eqMid : this._eqHigh
+    if (band === "low") this._eqLow = clamped
+    else if (band === "mid") this._eqMid = clamped
+    else this._eqHigh = clamped
     const node = band === "low" ? this.eqLow : band === "mid" ? this.eqMid : this.eqHigh
-    const db = value <= -0.99 ? -40 : value * 12
-    node.gain.setTargetAtTime(db, this.ctx.currentTime, 0.01)
+    const db = clamped <= -0.99 ? -40 : clamped * 12
+    node.gain.setTargetAtTime(db, this.ctx.currentTime, 0.015)
+    if (Math.abs(clamped - prev) >= 0.003) this.emit()
   }
 
   /** value in -1..1; negative = low-pass sweep, positive = high-pass sweep, 0 = bypass. */
   setFilter(value: number) {
+    const clamped = Math.min(1, Math.max(-1, value))
+    const changed = Math.abs(clamped - this._filter) >= 0.003
+    this._filter = clamped
     const nyquist = this.ctx.sampleRate / 2
-    if (value < -0.05) {
+    if (clamped < -0.05) {
       this.filter.type = "lowpass"
       // 0 -> ~nyquist, -1 -> 80 Hz (log sweep)
-      const t = -value
-      this.filter.frequency.value = Math.exp(Math.log(nyquist) + t * (Math.log(80) - Math.log(nyquist)))
-      this.filter.Q.value = 4
-    } else if (value > 0.05) {
+      const t = -clamped
+      const freq = Math.exp(Math.log(nyquist) + t * (Math.log(80) - Math.log(nyquist)))
+      this.filter.frequency.setTargetAtTime(freq, this.ctx.currentTime, 0.015)
+      this.filter.Q.setTargetAtTime(3.2, this.ctx.currentTime, 0.015)
+    } else if (clamped > 0.05) {
       this.filter.type = "highpass"
-      const t = value
-      this.filter.frequency.value = Math.exp(Math.log(20) + t * (Math.log(8000) - Math.log(20)))
-      this.filter.Q.value = 4
+      const t = clamped
+      const freq = Math.exp(Math.log(20) + t * (Math.log(8000) - Math.log(20)))
+      this.filter.frequency.setTargetAtTime(freq, this.ctx.currentTime, 0.015)
+      this.filter.Q.setTargetAtTime(3.2, this.ctx.currentTime, 0.015)
     } else {
       this.filter.type = "allpass"
-      this.filter.frequency.value = nyquist * 0.9
-      this.filter.Q.value = 0.0001
+      this.filter.frequency.setTargetAtTime(nyquist * 0.9, this.ctx.currentTime, 0.015)
+      this.filter.Q.setTargetAtTime(0.0001, this.ctx.currentTime, 0.015)
+    }
+    if (changed) this.emit()
+  }
+
+  /** Smoothly restores EQ, filter, trim, and FX back to neutral. */
+  resetChannelProcessing() {
+    this.setTrim(1)
+    this.setEq("low", 0)
+    this.setEq("mid", 0)
+    this.setEq("high", 0)
+    this.setFilter(0)
+    if (this._fxType !== "off") {
+      this.setFx("off")
     }
   }
 
   setFader(volume: number) {
-    this._fader = volume * volume
+    const clamped = Math.min(1, Math.max(0, volume))
+    this._faderPosition = clamped
+    this._fader = clamped * clamped
     this.fader.gain.setTargetAtTime(this._fader, this.ctx.currentTime, 0.01)
+    this.emit()
   }
 
   setCrossfadeGain(gain: number) {
     this._xfade = gain
-    this.xfade.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.01)
+    const now = this.ctx.currentTime
+    this.xfade.gain.cancelScheduledValues(now)
+    this.xfade.gain.setTargetAtTime(gain, now, 0.01)
+  }
+
+  rampCrossfadeGain(from: number, to: number, startTime: number, endTime: number) {
+    this._xfade = to
+    this.xfade.gain.cancelScheduledValues(startTime)
+    this.xfade.gain.setValueAtTime(from, startTime)
+    this.xfade.gain.linearRampToValueAtTime(to, endTime)
   }
 }
 

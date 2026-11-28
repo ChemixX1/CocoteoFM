@@ -1460,14 +1460,21 @@ export async function storeGetStationSchedule(): Promise<StationSchedule> {
 export async function storeUpdateStationSchedule(params: {
   locucionEvery: number;
   resetEpoch?: boolean;
+  epochMs?: number;
 }): Promise<StationSchedule> {
   const now = Date.now();
   const every = Math.max(0, Math.min(50, Math.trunc(params.locucionEvery)));
+  const resolveEpoch = (currentEpoch: number) =>
+    typeof params.epochMs === "number" && Number.isFinite(params.epochMs)
+      ? Math.trunc(params.epochMs)
+      : params.resetEpoch
+        ? now
+        : currentEpoch || now;
   const creds = getSupabaseCredentials();
   if (creds) {
     try {
       const current = await storeGetStationSchedule();
-      const nextEpoch = params.resetEpoch ? now : current.epoch_ms || now;
+      const nextEpoch = resolveEpoch(current.epoch_ms);
       await sbRest(creds, "station_schedule?on_conflict=station", {
         method: "POST",
         prefer: "resolution=merge-duplicates,return=minimal",
@@ -1491,7 +1498,7 @@ export async function storeUpdateStationSchedule(params: {
 
   await ensureLocalSqlSchema();
   const current = await storeGetStationSchedule();
-  const nextEpoch = params.resetEpoch ? now : current.epoch_ms || now;
+  const nextEpoch = resolveEpoch(current.epoch_ms);
   await radioBatch(
     [
       [

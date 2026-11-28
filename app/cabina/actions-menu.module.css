@@ -1,0 +1,55 @@
+dialog.overlay {
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  color: white;
+}
+dialog.overlay:not([open]) { display: none; }
+.overlay::backdrop { background: transparent; }
+.header {
+  position: absolute;
+  inset: env(safe-area-inset-top, 0px) 0 auto;
+  margin-inline: auto;
+}
+.panel {
+  gap: 12px;
+  flex: none;
+}
+.overlay .panel > * {
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 14px;
+  background: rgb(20 20 20 / 58%);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 14%);
+}
+.overlay .panel > .broadcast { background: #f5f5f6; color: #17171a; }
+.overlay .panel > .broadcast[data-live="true"] { background: #b5293b; color: white; }
+.panel > :focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
+iframe.expanded[class] {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  width: 100%;
+  height: 100dvh;
+  margin: 0;
+}
+:global(body):has(.expanded) { overflow: hidden; }
+.restore {
+  position: fixed;
+  right: 12px;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 121;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #ffffff30;
+  border-radius: 10px;
+  background: #161619;
+  color: white;
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.overlay, .overlay .panel { transition: none; }
+}

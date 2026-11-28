@@ -1,18 +1,51 @@
 // Cocoteo FM adapter for the self-hosted MixCN console.
 import { getEngine } from "./lib/dj/audio-engine";
-import type { MixerBridge, MixerTrack } from "../../lib/mixcn-bridge";
+import type { MixerBridge, MixerTrack, SongRequestItem } from "../../lib/mixcn-bridge";
 
 let catalog: MixerTrack[] = [];
+let requests: SongRequestItem[] = [];
+let locucionEvery = 3;
+let hostLocucionChangeHandler: ((every: number) => void) | null = null;
 const subscribers = new Set<() => void>();
+const requestSubscribers = new Set<() => void>();
+const locucionSubscribers = new Set<() => void>();
 export const getCatalog = () => catalog;
 export function subscribeCatalog(fn: () => void) {
   subscribers.add(fn);
   return () => { subscribers.delete(fn); };
 }
+export const getRequests = () => requests;
+export function subscribeRequests(fn: () => void) {
+  requestSubscribers.add(fn);
+  return () => { requestSubscribers.delete(fn); };
+}
+export const getLocucionEvery = () => locucionEvery;
+export function subscribeLocucionEvery(fn: () => void) {
+  locucionSubscribers.add(fn);
+  return () => { locucionSubscribers.delete(fn); };
+}
+export function notifyHostLocucionEvery(every: number) {
+  const normalized = Math.max(0, Math.min(50, Math.trunc(Number(every) || 0)));
+  locucionEvery = normalized;
+  hostLocucionChangeHandler?.(normalized);
+}
 export const radio: MixerBridge = {
   setCatalog(tracks) {
     catalog = tracks;
     subscribers.forEach(fn => fn());
+  },
+  setRequests(next) {
+    requests = next;
+    requestSubscribers.forEach(fn => fn());
+  },
+  setLocucionEvery(every) {
+    const normalized = Math.max(0, Math.min(50, Math.trunc(Number(every) || 0)));
+    if (normalized === locucionEvery) return;
+    locucionEvery = normalized;
+    locucionSubscribers.forEach(fn => fn());
+  },
+  onLocucionEveryChange(handler) {
+    hostLocucionChangeHandler = handler;
   },
   async loadTrack() { throw new Error("La biblioteca todavía está cargando."); },
   async getMaster() {

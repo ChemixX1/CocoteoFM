@@ -2,6 +2,7 @@ import { authorizeCabina, privateHeaders } from "@/lib/cabina-auth";
 import { z } from "zod";
 import { stationConfig } from "#radio-runtime";
 import {
+  computeNextTrackSchedule,
   computeNowPlaying,
   sanitizeArtworkUrl,
   sanitizeAudioUrl,
@@ -52,6 +53,11 @@ const patchScheduleSchema = z.object({
 const patchReorderSchema = z.object({
   action: z.literal("reorder"),
   orderedIds: z.array(z.string().regex(uidPattern)).min(1).max(500),
+});
+
+const patchNextSchema = z.object({
+  action: z.literal("next"),
+  trackId: z.string().regex(uidPattern),
 });
 
 export async function GET(req: Request) {
@@ -174,6 +180,42 @@ export async function PATCH(req: Request) {
     ]);
     const nowPlaying = computeNowPlaying(tracks, schedule, Date.now());
     return json({ tracks, schedule, nowPlaying }, 200, privateHeaders);
+  }
+
+  if (raw.action === "next") {
+    const parsed = patchNextSchema.safeParse(raw);
+    if (!parsed.success) {
+      return json({ error: "Pista siguiente inválida." }, 400, privateHeaders);
+    }
+    const [tracks, schedule] = await Promise.all([
+      storeListStationTracks(),
+      storeGetStationSchedule(),
+    ]);
+    const nowMs = Date.now();
+    const plan = computeNextTrackSchedule(
+      tracks,
+      schedule,
+      parsed.data.trackId,
+      nowMs,
+    );
+    if (!plan) {
+      return json({ error: "No se pudo programar la pista siguiente." }, 400, privateHeaders);
+    }
+    await Promise.all([
+      storeReorderStationTracks(plan.orderedMusicIds),
+      storeReorderStationTracks(plan.orderedLocucionIds),
+    ]);
+    const nextSchedule = await storeUpdateStationSchedule({
+      locucionEvery: schedule.locucion_every,
+      epochMs: plan.epochMs,
+    });
+    const updatedTracks = await storeListStationTracks();
+    const nowPlaying = computeNowPlaying(updatedTracks, nextSchedule, nowMs);
+    return json(
+      { tracks: updatedTracks, schedule: nextSchedule, nowPlaying },
+      200,
+      privateHeaders,
+    );
   }
 
   const parsed = patchTrackSchema.safeParse(raw);

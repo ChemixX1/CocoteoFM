@@ -6,12 +6,12 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   globalIgnores([
+    ".next/**",
     "dist/**",
     ".vinext/**",
     ".wrangler/**",
     ".sites-runtime/**",
-    "outputs/**",
-    "work/**",
+    "public/mixcn/**",
   ]),
   {
     files: ["components/ui/**/*.{ts,tsx}", "hooks/use-mobile.ts"],

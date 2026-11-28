@@ -16,6 +16,7 @@ import { Separator } from "@/vendor/mixcn/components/ui/separator"
 import { Fader } from "@/vendor/mixcn/components/dj/fader"
 import { Knob } from "@/vendor/mixcn/components/dj/knob"
 import { VuMeter } from "@/vendor/mixcn/components/dj/vu-meter"
+import { useDeckVersion } from "@/vendor/mixcn/hooks/use-deck-state"
 import type { AudioEngine } from "@/vendor/mixcn/lib/dj/audio-engine"
 import type { DeckEngine, FxType } from "@/vendor/mixcn/lib/dj/deck-engine"
 import type { DeckId } from "@/vendor/mixcn/lib/dj/types"
@@ -38,7 +39,7 @@ export function Mixer({ engine, className }: MixerProps) {
     () => 0
   )
   const crossfade = engine.crossfade
-  const [masterVolume, setMasterVolume] = React.useState(0.9)
+  const masterVolume = engine.masterVolume
 
   const applyCrossfade = (v: number) => engine.setCrossfade(v)
   // Read the engine (never a render capture) so rapid clicks stay exact.
@@ -66,7 +67,6 @@ export function Mixer({ engine, className }: MixerProps) {
                 defaultValue={0.9}
                 ticks={5}
                 onValueChange={(v) => {
-                  setMasterVolume(v)
                   engine.setMasterVolume(v)
                 }}
                 label="Master volume"
@@ -151,11 +151,21 @@ const FX_BEAT_OPTIONS = [
   { label: "1", beats: 1 },
 ]
 
-/** Per-channel beat-synced FX: type, echo division, and wet amount. */
+const FX_TYPE_LABEL: Record<FxType, string> = {
+  off: "Off",
+  echo: "Echo",
+  reverb: "Reverb",
+  flanger: "Flanger",
+}
+
+/** Per-channel beat-synced FX: type, echo division, and wet amount (engine-synced). */
 function FxPanel({ deck, deckId }: { deck: DeckEngine; deckId: DeckId }) {
-  const [type, setType] = React.useState<string>("Off")
-  const [beats, setBeats] = React.useState("1/2")
-  const [wet, setWet] = React.useState(deck.fxWet)
+  useDeckVersion(deck)
+  const type = FX_TYPE_LABEL[deck.fxType] ?? "Off"
+  const matchedBeatOpt =
+    FX_BEAT_OPTIONS.find((o) => Math.abs(o.beats - deck.fxBeats) < 0.02) ?? FX_BEAT_OPTIONS[1]
+  const beats = matchedBeatOpt.label
+  const wet = deck.fxWet
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -166,7 +176,6 @@ function FxPanel({ deck, deckId }: { deck: DeckEngine; deckId: DeckId }) {
         value={type}
         onValueChange={(v) => {
           const next = String(v)
-          setType(next)
           deck.setFx(next.toLowerCase() as FxType)
         }}
       >
@@ -192,7 +201,6 @@ function FxPanel({ deck, deckId }: { deck: DeckEngine; deckId: DeckId }) {
           value={beats}
           onValueChange={(v) => {
             const next = String(v)
-            setBeats(next)
             const opt = FX_BEAT_OPTIONS.find((o) => o.label === next)
             if (opt) deck.setFxBeats(opt.beats)
           }}
@@ -220,7 +228,6 @@ function FxPanel({ deck, deckId }: { deck: DeckEngine; deckId: DeckId }) {
           defaultValue={0.5}
           size={28}
           onValueChange={(v) => {
-            setWet(v)
             deck.setFxWet(v)
           }}
           label={undefined}
@@ -233,12 +240,13 @@ function FxPanel({ deck, deckId }: { deck: DeckEngine; deckId: DeckId }) {
 
 function ChannelStrip({ deckId, engine }: { deckId: DeckId; engine: AudioEngine }) {
   const deck = engine.decks[deckId]
-  const [trim, setTrim] = React.useState(1)
-  const [high, setHigh] = React.useState(0)
-  const [mid, setMid] = React.useState(0)
-  const [low, setLow] = React.useState(0)
-  const [filter, setFilter] = React.useState(0)
-  const [volume, setVolume] = React.useState(1)
+  useDeckVersion(deck)
+  const trim = deck.trimLevel
+  const high = deck.eqHighLevel
+  const mid = deck.eqMidLevel
+  const low = deck.eqLowLevel
+  const filter = deck.filterLevel
+  const volume = deck.faderPosition
 
   const formatDb = (v: number) => (v <= -0.99 ? "KILL" : `${(v * 12).toFixed(1)} dB`)
 
@@ -253,7 +261,6 @@ function ChannelStrip({ deckId, engine }: { deckId: DeckId; engine: AudioEngine 
         max={1.5}
         defaultValue={1}
         onValueChange={(v) => {
-          setTrim(v)
           deck.setTrim(v)
         }}
         format={(v) => `${Math.round(v * 100)}%`}
@@ -267,7 +274,6 @@ function ChannelStrip({ deckId, engine }: { deckId: DeckId; engine: AudioEngine 
         bipolar
         defaultValue={0}
         onValueChange={(v) => {
-          setHigh(v)
           deck.setEq("high", v)
         }}
         format={formatDb}
@@ -281,7 +287,6 @@ function ChannelStrip({ deckId, engine }: { deckId: DeckId; engine: AudioEngine 
         bipolar
         defaultValue={0}
         onValueChange={(v) => {
-          setMid(v)
           deck.setEq("mid", v)
         }}
         format={formatDb}
@@ -295,7 +300,6 @@ function ChannelStrip({ deckId, engine }: { deckId: DeckId; engine: AudioEngine 
         bipolar
         defaultValue={0}
         onValueChange={(v) => {
-          setLow(v)
           deck.setEq("low", v)
         }}
         format={formatDb}
@@ -309,7 +313,6 @@ function ChannelStrip({ deckId, engine }: { deckId: DeckId; engine: AudioEngine 
         bipolar
         defaultValue={0}
         onValueChange={(v) => {
-          setFilter(v)
           deck.setFilter(v)
         }}
         format={(v) => (Math.abs(v) <= 0.05 ? "OFF" : v < 0 ? "LPF" : "HPF")}
@@ -327,7 +330,6 @@ function ChannelStrip({ deckId, engine }: { deckId: DeckId; engine: AudioEngine 
           ticks={5}
           tickSide={deckId === "A" ? "after" : "before"}
           onValueChange={(v) => {
-            setVolume(v)
             deck.setFader(v)
           }}
           label={`Channel ${deckId} volume`}

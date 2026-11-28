@@ -29,7 +29,10 @@ async function localSdp(pc: RTCPeerConnection, description: RTCSessionDescriptio
 // Opus defaults to mono for many browser connections even with a stereo input.
 function stereoAnswer(sdp: string) {
   const id = sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i)?.[1];
-  return id ? sdp.replace(new RegExp("a=fmtp:" + id + " ([^\\r\\n]+)"), "$&;stereo=1;sprop-stereo=1") : sdp;
+  if (!id) return sdp;
+  return sdp.replace(new RegExp("a=fmtp:" + id + " ([^\\r\\n]+)"), (match) =>
+    match.includes("stereo=1") ? match : `${match};stereo=1;sprop-stereo=1`,
+  );
 }
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 function openPeer() {
@@ -37,11 +40,21 @@ function openPeer() {
     ? [{urls:"stun:stun.cloudflare.com:3478"}] : []});
 }
 
-export async function broadcastMix(mixer: MixerBridge, password: string, signal: AbortSignal, onLost: (message:string) => void) {
+export type BroadcastStatus = MixTitle & { peers: number };
+
+export async function broadcastMix(
+  mixer: MixerBridge,
+  password: string,
+  signal: AbortSignal,
+  _onLost?: (message: string) => void,
+  onStatus?: (status: BroadcastStatus) => void,
+) {
   const stream = await mixer.getMaster();
   const owner = crypto.randomUUID();
   signal.throwIfAborted();
-  await post({ action:"start", owner, ...mixer.nowPlaying() }, password, signal);
+  const initial = mixer.nowPlaying();
+  await post({ action:"start", owner, ...initial }, password, signal);
+  onStatus?.({ ...initial, peers: 0 });
   const peers = new Map<string,RTCPeerConnection>();
   const close = () => {
     for (const pc of peers.values()) pc.close();
@@ -69,15 +82,21 @@ export async function broadcastMix(mixer: MixerBridge, password: string, signal:
     } catch { drop(); }
   }
   void (async () => {
-    let lastPulse = Date.now();
     while (!signal.aborted) {
+      const meta = mixer.nowPlaying();
       try {
         const {offers} = await post<{offers:{peer:string;offer:string}[]}>(
-          {action:"pulse", owner,...mixer.nowPlaying()},password,AbortSignal.any([signal,AbortSignal.timeout(5000)]));
-        lastPulse = Date.now();
+          {action:"pulse", owner,...meta},password,AbortSignal.any([signal,AbortSignal.timeout(6000)]));
+        onStatus?.({ ...meta, peers: peers.size });
         for (const item of offers) void answer(item);
       } catch {
-        if (!signal.aborted && Date.now()-lastPulse>12_000) { onLost("La emisión se interrumpió. Puedes volver a emitir."); return; }
+        if (signal.aborted) return;
+        // Auto-recover session silently if lease expired or server reloaded
+        await post(
+          { action: "start", owner, ...meta },
+          password,
+          AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+        ).catch(() => {});
       }
       await delay(650);
     }

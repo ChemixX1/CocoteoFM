@@ -34,6 +34,10 @@ export interface Track {
   key: KeyInfo | null
   /** Auto-gain multiplier that normalizes perceived loudness (1 = none). */
   gain: number
+  /** First second with real audible sound (skipping leading dead silence). */
+  soundStart?: number
+  /** Last second with real audible sound (skipping trailing silence / empty tail). */
+  soundEnd?: number
   buffer: AudioBuffer
   peaks: Float32Array
 }
@@ -49,6 +53,8 @@ export interface StoredTrack {
   grid: BeatGrid | null
   key: KeyInfo | null
   gain: number
+  soundStart?: number
+  soundEnd?: number
   peaks: ArrayBuffer
   /** Original (encoded) file bytes; decoded on demand. */
   bytes: ArrayBuffer

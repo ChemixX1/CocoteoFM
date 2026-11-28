@@ -9,6 +9,7 @@ import { getVinylWorkletUrl } from "./vinyl-worklet"
  */
 export class AudioEngine {
   readonly ctx: AudioContext
+  readonly musicBus: GainNode
   readonly master: GainNode
   /** Brickwall-ish safety limiter so hot mixes don't clip the output. */
   readonly limiter: DynamicsCompressorNode
@@ -30,6 +31,8 @@ export class AudioEngine {
 
   /** Current crossfader position (engine-owned so automation moves the UI). */
   crossfade = 0
+  /** Current master volume (0..1, engine-owned so Auto-DJ & UI stay synced). */
+  masterVolume = 0.9
   version = 0
   private listeners = new Set<() => void>()
 
@@ -44,9 +47,12 @@ export class AudioEngine {
   }
 
   constructor() {
-    this.ctx = new AudioContext({ latencyHint: "interactive" })
+    this.ctx = new AudioContext({ latencyHint: "playback" })
+    this.musicBus = this.ctx.createGain()
+    this.musicBus.gain.value = 1
     this.master = this.ctx.createGain()
     this.master.gain.value = 0.9
+    this.musicBus.connect(this.master)
 
     // Safety limiter: hard-knee, high-ratio compression that only bites
     // when both decks stack up near full scale.
@@ -90,8 +96,8 @@ export class AudioEngine {
 
     const workletReady = this.ctx.audioWorklet.addModule(getVinylWorkletUrl())
     this.decks = {
-      A: new DeckEngine(this.ctx, this.master, workletReady),
-      B: new DeckEngine(this.ctx, this.master, workletReady),
+      A: new DeckEngine(this.ctx, this.musicBus, workletReady),
+      B: new DeckEngine(this.ctx, this.musicBus, workletReady),
     }
     this.setCrossfade(0)
   }
@@ -115,8 +121,33 @@ export class AudioEngine {
     this.emit()
   }
 
+  /** Relabel the two live channels without copying PCM or restarting the incoming playhead. */
+  promoteDeckBToDeckA() {
+    const { A, B } = this.decks
+    if (!B.track) return
+    A.clearTrack()
+    this.decks.A = B
+    this.decks.B = A
+    this.setCrossfade(-1)
+  }
+
+  private masterSetting = 0.9
+  private mixContour = 1
+
   setMasterVolume(volume: number) {
-    this.master.gain.setTargetAtTime(volume * volume, this.ctx.currentTime, 0.01)
+    this.masterSetting = Math.min(1, Math.max(0, volume))
+    this.updateMasterGain()
+  }
+
+  setMixContour(factor: number) {
+    this.mixContour = factor
+    this.updateMasterGain()
+  }
+
+  private updateMasterGain() {
+    this.masterVolume = this.masterSetting * this.mixContour
+    this.master.gain.setTargetAtTime(this.masterVolume ** 2, this.ctx.currentTime, 0.015)
+    this.emit()
   }
 
   get recording() {
@@ -128,12 +159,13 @@ export class AudioEngine {
     return this.recordDest.stream
   }
 
-  /** Play a locución / jingle one-shot straight into the master broadcast bus. */
+  /** Play a locución / jingle one-shot straight into the master broadcast bus (with smooth music auto-duck). */
   async playOneShot(
     id: string,
     buffer: AudioBuffer,
     gain = 1,
-    meta?: { title: string; artist: string }
+    meta?: { title: string; artist: string },
+    duckMusic = true
   ) {
     await this.resume()
     this.stopOneShot()
@@ -143,6 +175,9 @@ export class AudioEngine {
     gainNode.gain.value = Math.min(1.5, Math.max(0.1, gain || 1))
     source.connect(gainNode)
     gainNode.connect(this.master)
+    if (duckMusic) {
+      this.musicBus.gain.setTargetAtTime(0.35, this.ctx.currentTime, 0.08)
+    }
     this.oneShotSource = source
     this.oneShotGain = gainNode
     this.activeOneShotId = id
@@ -154,6 +189,7 @@ export class AudioEngine {
         this.oneShotGain = null
         this.activeOneShotId = null
         this.activeOneShotMeta = null
+        this.musicBus.gain.setTargetAtTime(1, this.ctx.currentTime, 0.16)
         this.emit()
       }
     }
@@ -177,6 +213,7 @@ export class AudioEngine {
       this.oneShotGain.disconnect()
       this.oneShotGain = null
     }
+    this.musicBus.gain.setTargetAtTime(1, this.ctx.currentTime, 0.08)
     if (this.activeOneShotId !== null || this.activeOneShotMeta !== null) {
       this.activeOneShotId = null
       this.activeOneShotMeta = null

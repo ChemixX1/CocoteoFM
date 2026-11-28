@@ -1,6 +1,8 @@
 {
-  "name": "site-creator-vinext-starter",
-  "version": "0.1.0",
+  "name": "cocoteo-fm",
+  "version": "1.4.0",
+  "description": "Cocoteo FM — Emisora de radio online latina en vivo inspirada en Grand Theft Auto VI con reproductor Web Audio, chat en tiempo real, peticiones musicales y Centro de Control DJ (https://cocoteofm-cabina.vercel.app).",
+  "homepage": "https://cocoteofm.vercel.app",
   "private": true,
   "imports": {
     "#radio-runtime": {
@@ -14,9 +16,12 @@
   "scripts": {
     "install:ci": "node scripts/install-ci.mjs",
     "dev": "node scripts/run-framework.mjs dev",
+    "dev:next": "next dev",
     "build": "node scripts/run-framework.mjs build",
+    "build:next": "next build --webpack",
+    "build:mixcn": "node scripts/build-mixcn.mjs",
     "start": "node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js dev --config dist/server/wrangler.json --local --persist-to .wrangler/state --ip 127.0.0.1 --inspector-port 0",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
+    "lint": "eslint .",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

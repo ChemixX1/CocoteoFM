@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Radio, ShoppingBag } from "lucide-react";
+import { MobileNavToggle, mobileNavDelay, useMobileMenu } from "@/components/mobile-nav";
 import { GameShelf, JumpIntoOnline, RockstarStore } from "./rockstar-sections";
 import Player from "./player";
 import Chat from "./chat";
@@ -13,6 +14,11 @@ export default function Home() {
   const [playing, setPlaying] = useState(false);
   const [lang, setLang] = useState<Lang>("es");
   const [radiosOpen, setRadiosOpen] = useState(false);
+  const [mobileRadiosOpen, setMobileRadiosOpen] = useState(false);
+  const mobileMenu = useMobileMenu({
+    breakpoint: 860,
+    onAfterClose: () => setMobileRadiosOpen(false),
+  });
   const channel = useRoom(playing);
   const shellRef = useRef<HTMLDivElement>(null);
   const heroRef = useRef<HTMLElement>(null);
@@ -78,7 +84,10 @@ export default function Home() {
         alternateName: "Cocoteo FM Radio", url: siteUrl + "/", inLanguage: "es",
         description: translations.es.meta.description,
       }) }} />
-      <header className="site-header">
+      <header
+        className="site-header"
+        data-menu-mounted={mobileMenu.mounted ? "true" : undefined}
+      >
         <div className="wrap header-inner">
           <div className="header-brand">
             <a className="identity" href={gta} target="_blank" rel="noreferrer" aria-label={t.nav.siteAria} draggable={false}>
@@ -159,8 +168,138 @@ export default function Home() {
               </button>
             </div>
           </nav>
+          <MobileNavToggle
+            menuOpen={mobileMenu.isOpen}
+            onClick={mobileMenu.toggleMenu}
+            openLabel={t.nav.menuOpenAria}
+            closeLabel={t.nav.menuCloseAria}
+            controlsId="web-mobile-nav"
+          />
         </div>
       </header>
+      {mobileMenu.mounted ? (
+        <nav
+          id="web-mobile-nav"
+          className="p1-mobile-nav p1-mobile-nav-web"
+          aria-label={t.nav.navAria}
+          data-visible={mobileMenu.visible ? "true" : "false"}
+        >
+          <div className="p1-mobile-nav-list">
+            <div
+              className="p1-mobile-nav-group"
+              data-visible={mobileMenu.visible ? "true" : "false"}
+              style={mobileNavDelay(0, mobileMenu.visible)}
+            >
+              <button
+                type="button"
+                className="p1-mobile-nav-link"
+                aria-expanded={mobileRadiosOpen}
+                aria-controls="mobile-radio-links"
+                onClick={() => setMobileRadiosOpen((prev) => !prev)}
+              >
+                <Radio size={20} />
+                <span>{t.nav.radios}</span>
+                <ChevronDown
+                  size={16}
+                  className="p1-mobile-chevron"
+                  data-open={mobileRadiosOpen ? "true" : "false"}
+                />
+              </button>
+              {mobileRadiosOpen ? (
+                <div id="mobile-radio-links" className="p1-mobile-radios">
+                  {stations.map((station) => (
+                    <button
+                      key={station}
+                      type="button"
+                      className="radio-option p1-mobile-radio-option"
+                      aria-disabled="true"
+                      aria-label={`${station} — ${t.nav.comingSoon}`}
+                    >
+                      <span className="radio-option-name">{station}</span>
+                      <span className="radio-option-soon" aria-hidden="true">
+                        {t.nav.comingSoon}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <a
+              className="p1-mobile-nav-link"
+              data-visible={mobileMenu.visible ? "true" : "false"}
+              style={mobileNavDelay(1, mobileMenu.visible)}
+              href="https://www.rockstargames.com/downloads"
+              target="_blank"
+              rel="noreferrer"
+              onClick={mobileMenu.closeMenu}
+            >
+              {t.nav.downloads}
+            </a>
+            <a
+              className="p1-mobile-nav-link"
+              data-visible={mobileMenu.visible ? "true" : "false"}
+              style={mobileNavDelay(2, mobileMenu.visible)}
+              href="https://store.rockstargames.com/"
+              target="_blank"
+              rel="noreferrer"
+              onClick={mobileMenu.closeMenu}
+            >
+              {t.nav.store}
+            </a>
+            <a
+              className="p1-mobile-nav-link"
+              data-visible={mobileMenu.visible ? "true" : "false"}
+              style={mobileNavDelay(3, mobileMenu.visible)}
+              href="https://support.rockstargames.com/"
+              target="_blank"
+              rel="noreferrer"
+              onClick={mobileMenu.closeMenu}
+            >
+              {t.nav.support}
+            </a>
+            <div
+              className="p1-mobile-cta-wrap"
+              data-visible={mobileMenu.visible ? "true" : "false"}
+              style={mobileNavDelay(4, mobileMenu.visible)}
+            >
+              <a
+                className="buy-link p1-mobile-buy-link"
+                href="https://store.rockstargames.com/es/game/buy-gta-vi"
+                target="_blank"
+                rel="noreferrer"
+                onClick={mobileMenu.closeMenu}
+              >
+                <ShoppingBag size={18} /> {t.nav.buyGame}
+              </a>
+            </div>
+          </div>
+          <div
+            className="p1-mobile-bottom"
+            data-visible={mobileMenu.visible ? "true" : "false"}
+            style={mobileNavDelay(5, mobileMenu.visible)}
+          >
+            <button
+              type="button"
+              className="p1-mobile-icon-btn"
+              onClick={toggleLang}
+              aria-label={t.nav.translateAria}
+              title={t.nav.translateTitle}
+              aria-pressed={lang === "en"}
+            >
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path
+                  d="M3 5H15M9 3V5M10.048 14.5C8.50771 12.9062 7.27503 11.0416 6.412 9M12.5 18H19.5M11 21L16 11L21 21M12.751 5C11.783 10.77 8.07 15.61 3 18.129"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  stroke="currentColor"
+                />
+              </svg>
+              <span>{lang === "es" ? "ES / EN" : "EN / ES"}</span>
+            </button>
+          </div>
+        </nav>
+      ) : null}
       <div ref={shellRef} className="page-shell">
         <div className="page-atmosphere" aria-hidden="true" />
         <main>

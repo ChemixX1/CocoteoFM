@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { ArrowUpRight, Pause, Play } from "lucide-react";
+import { ArrowUpRight, Play } from "lucide-react";
 import { rockstarGames } from "@/lib/rockstar-games";
 import { rockstarMerch, rockstarMerchCollection } from "@/lib/rockstar-merch";
 import { type Lang, translations } from "@/lib/i18n";
@@ -132,6 +131,7 @@ export function RockstarStore({ lang }: { lang: Lang }) {
                 loading="lazy"
                 draggable={false}
               />
+              <ArrowUpRight className="store-card-mobile-arrow" size={16} aria-hidden="true" />
               <div className="store-card-overlay">
                 <h3>{lang === "en" ? product.nameEn : product.name}</h3>
                 <ArrowUpRight className="product-arrow" size={18} aria-hidden="true" />
@@ -150,21 +150,10 @@ const shelfRows = [
 ];
 
 export function GameShelf({ lang }: { lang: Lang }) {
-  const [paused, setPaused] = useState(false);
   const t = translations[lang].shelf;
   return (
     <footer className="game-shelf" aria-label={t.footerAria}>
-      <div className="wrap shelf-heading">
-        <button
-          type="button"
-          className="shelf-toggle"
-          aria-label={paused ? t.resume : t.pause}
-          onClick={() => setPaused(!paused)}
-        >
-          {paused ? <Play size={15} /> : <Pause size={15} />}
-        </button>
-      </div>
-      <div className="shelf-rows" data-paused={paused}>
+      <div className="shelf-rows">
         {shelfRows.map((games, row) => (
           <div className="shelf-window" key={row}>
             <div className="shelf-track">

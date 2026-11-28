@@ -33,7 +33,11 @@ class VinylPlayer extends AudioWorkletProcessor {
     this.slipMode = false;
     this.ghost = 0;           // slip ghost playhead (buffer frames)
     this.endedSent = false;
+    this.restPosted = false;
     this.postCounter = 0;
+    this.handoffPending = false;
+    this.handoffRefPos = 0;
+    this.handoffRefFrame = -1;
     this.port.onmessage = (e) => this.onMessage(e.data);
   }
 
@@ -52,16 +56,39 @@ class VinylPlayer extends AudioWorkletProcessor {
   onMessage(d) {
     switch (d.t) {
       case "load":
-        this.channels = d.channels.map((b) => new Float32Array(b));
-        this.length = d.length;
-        this.bufferRate = d.rate;
+      case "clear":
+        this.revision = d.revision;
+        this.channels = d.channels ? d.channels.map((b) => new Float32Array(b)) : null;
+        this.length = d.length ?? 0;
+        this.bufferRate = d.rate ?? sampleRate;
         this.pos = 0;
+        this.ghost = 0;
         this.playing = false;
         this.scratching = false;
         this.rate = 0;
         this.scratchRate = 0;
         this.loop = null;
         this.endedSent = false;
+        this.restPosted = false;
+        this.handoffPending = false;
+        break;
+      case "handoff":
+        this.revision = d.revision;
+        this.channels = d.channels ? d.channels.map((b) => new Float32Array(b)) : null;
+        this.length = d.length ?? 0;
+        this.bufferRate = d.rate ?? sampleRate;
+        this.pitchRate = d.pitchRate ?? 1;
+        this.rate = this.pitchRate;
+        this.playing = true;
+        this.scratching = false;
+        this.scratchRate = 0;
+        this.loop = null;
+        this.slipMode = false;
+        this.endedSent = false;
+        this.restPosted = false;
+        this.handoffRefPos = d.refPos ?? 0;
+        this.handoffRefFrame = typeof d.refFrame === "number" ? d.refFrame : -1;
+        this.handoffPending = true;
         break;
       case "play":
         this.playing = true;
@@ -77,6 +104,7 @@ class VinylPlayer extends AudioWorkletProcessor {
       case "seek":
         this.pos = Math.max(0, Math.min(d.s * this.bufferRate, this.length - 1));
         this.endedSent = false;
+        this.restPosted = false;
         break;
       case "scratchOn":
         this.scratching = true;
@@ -111,18 +139,41 @@ class VinylPlayer extends AudioWorkletProcessor {
     }
   }
 
-  postPosition() {
-    if (++this.postCounter >= 2) {
+  postPosition(force = false, framesAdvanced = 0) {
+    if (force || ++this.postCounter >= 8) {
       this.postCounter = 0;
-      const s = Math.max(0, Math.min(this.pos, this.length - 1)) / this.bufferRate;
-      // currentFrame stamps the position on the shared audio-thread
-      // clock, letting the main thread compare decks sample-accurately.
-      this.port.postMessage({ t: "pos", s, f: currentFrame });
+      const clampedPos = Math.max(0, Math.min(this.pos, this.length - 1));
+      const s = clampedPos / this.bufferRate;
+      // currentFrame + framesAdvanced stamps the exact audio-thread sample
+      // matching this.pos so two decks align and hand off with zero phase offset.
+      this.port.postMessage({
+        t: "pos",
+        revision: this.revision,
+        s,
+        rawPos: clampedPos,
+        f: currentFrame + framesAdvanced,
+      });
     }
   }
 
   process(inputs, outputs) {
     if (!this.channels || this.length === 0) return true;
+
+    if (this.handoffPending) {
+      this.handoffPending = false;
+      if (this.handoffRefFrame >= 0) {
+        const elapsedFrames = Math.max(0, currentFrame - this.handoffRefFrame);
+        const stepPerFrame = (this.pitchRate * this.bufferRate) / sampleRate;
+        this.pos = Math.max(
+          0,
+          Math.min(this.handoffRefPos + elapsedFrames * stepPerFrame, this.length - 1)
+        );
+      } else {
+        this.pos = Math.max(0, Math.min(this.handoffRefPos, this.length - 1));
+      }
+      this.ghost = this.pos;
+      this.postPosition(true, 0);
+    }
 
     // Smooth the rate toward its target: snappy while scratching, a short
     // motor-style ramp for play/pause/release.
@@ -142,10 +193,14 @@ class VinylPlayer extends AudioWorkletProcessor {
     }
 
     if (this.rate === 0) {
-      // Held still / stopped: silence (outputs are pre-zeroed).
-      this.postPosition();
+      // Held still / stopped: silence (outputs are pre-zeroed). Avoid spamming postMessage while idle.
+      if (!this.restPosted) {
+        this.restPosted = true;
+        this.postPosition(true);
+      }
       return true;
     }
+    this.restPosted = false;
 
     const out = outputs[0];
     const frames = out[0].length;
@@ -178,10 +233,10 @@ class VinylPlayer extends AudioWorkletProcessor {
     ) {
       this.endedSent = true;
       this.playing = false;
-      this.port.postMessage({ t: "ended" });
+      this.port.postMessage({ t: "ended", revision: this.revision });
     }
 
-    this.postPosition();
+    this.postPosition(false, frames);
     return true;
   }
 }

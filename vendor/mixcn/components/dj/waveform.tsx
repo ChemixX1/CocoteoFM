@@ -125,6 +125,26 @@ export function Waveform({ deck, className }: WaveformProps) {
         ctx.fillRect(x2 - 1.5, 0, 1.5, h)
       }
 
+      // Dimmed dead-silence zones + active sound-line boundary markers
+      if (typeof track.soundStart === "number" && track.soundStart > 0.35) {
+        const sx = (track.soundStart / track.duration) * w
+        ctx.fillStyle = "rgba(0, 0, 0, 0.38)"
+        ctx.fillRect(0, 0, sx, h)
+        ctx.fillStyle = colorsRef.current.accent
+        ctx.globalAlpha = 0.75
+        ctx.fillRect(sx - 0.75, 0, 1.5, h)
+        ctx.globalAlpha = 1
+      }
+      if (typeof track.soundEnd === "number" && track.duration - track.soundEnd > 0.5) {
+        const ex = (track.soundEnd / track.duration) * w
+        ctx.fillStyle = "rgba(0, 0, 0, 0.42)"
+        ctx.fillRect(ex, 0, w - ex, h)
+        ctx.fillStyle = colorsRef.current.cue
+        ctx.globalAlpha = 0.85
+        ctx.fillRect(ex - 0.75, 0, 1.5, h)
+        ctx.globalAlpha = 1
+      }
+
       // Cue point
       ctx.fillStyle = colorsRef.current.cue
       const cueX = (deck.cuePoint / track.duration) * w

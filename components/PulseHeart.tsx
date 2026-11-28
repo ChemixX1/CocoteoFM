@@ -42,7 +42,7 @@ const back = (k: number, c: number) => {
 };
 const swellOf = (t: number, c: number) =>
   t <= 0 ? 0 : t < OUT ? 1 - (1 - t / OUT) ** 3 : 1 - back((t - OUT) / (1 - OUT), c);
-const format = (n: number) => new Intl.NumberFormat().format(n);
+const format = (n: number) => new Intl.NumberFormat("en-US").format(n);
 const reducedMotion = () =>
   typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
