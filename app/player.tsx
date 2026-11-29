@@ -111,6 +111,7 @@ function Player({
 
   useEffect(() => {
     const el = audio.current;
+    if (playbackIntent.current) return;
     if (!sampleSelected && !station.fetchedAtMs) return;
     const selectedSource = sample ? sampleSource : station.stream;
     // Setting src a second time aborts play() when React renders a track switch.
@@ -190,9 +191,9 @@ function Player({
       ensureAudioContext();
       const resume = context.current?.resume();
 
+      switchingSource.current = true;
       const sameSrc = el.getAttribute("src") === src;
       if (!sameSrc || el.error) {
-        switchingSource.current = true;
         pendingSeekSec.current = seekSec;
         el.src = src;
         el.load();
@@ -257,6 +258,7 @@ function Player({
   const advancePlaylistTrack = useCallback(async () => {
     const current = stationRef.current;
     const version = playbackVersion.current;
+    switchingSource.current = true;
     setErrorKey("");
     setWaiting(true);
 
@@ -281,14 +283,21 @@ function Player({
       try {
         await playUrlAtOffset(immediateNext.stream, 0);
         // Refresh in background to populate the following `next` track without interrupting playback
-        void fetchStation().then((fresh) => {
-          if (!fresh || fresh.mode !== "playlist") return;
-          setStation((prev) =>
-            prev.trackId === fresh.trackId
-              ? { ...prev, next: fresh.next ?? prev.next }
-              : prev,
-          );
-        });
+        const populateNext = (attempt = 0) => {
+          void fetchStation().then((fresh) => {
+            if (!fresh || fresh.mode !== "playlist") return;
+            if (fresh.trackId === immediateNext.trackId) {
+              setStation((prev) =>
+                prev.trackId === fresh.trackId
+                  ? { ...prev, next: fresh.next ?? prev.next }
+                  : prev,
+              );
+            } else if (attempt < 2) {
+              window.setTimeout(() => populateNext(attempt + 1), 1200);
+            }
+          });
+        };
+        populateNext();
         return;
       } catch {
         // Fall through to full server resync
@@ -312,7 +321,7 @@ function Player({
       setStation((prev) => {
         // While playing a playlist track, never interrupt audio mid-song; only refresh upcoming track metadata
         if (
-          playingRef.current &&
+          (playingRef.current || playbackIntent.current) &&
           prev.mode === "playlist" &&
           info.mode === "playlist" &&
           prev.stream
@@ -325,7 +334,11 @@ function Player({
         return info;
       });
     }
-    const stopPolling = pollRadioStatus(refresh, () => nextRefresh, () => playingRef.current);
+    const stopPolling = pollRadioStatus(
+      refresh,
+      () => nextRefresh,
+      () => playingRef.current || playbackIntent.current,
+    );
     const raf = requestAnimationFrame(() => {
       const saved = localStorage.getItem("cocoteo.volume");
       if (saved !== null && Number.isFinite(+saved)) {
@@ -443,14 +456,17 @@ function Player({
   const currentArtist = sample
     ? t.sampleArtist
     : activeDj?.artist || station.artist || t.defaultArtist;
-  const currentAlbum = sample ? "Cocoteo FM" : `Cocoteo FM · ${t.liveBadge}`;
+  const notificationTrackLine = `${currentTitle} · ${currentArtist}`;
+  const notificationSubtitle = sample
+    ? "Cocoteo FM"
+    : `🔴 ${t.liveBadge} · Cocoteo FM`;
 
   useMediaSession({
     active: wantsPlayback,
     playing,
-    title: currentTitle,
-    artist: currentArtist,
-    album: currentAlbum,
+    title: notificationTrackLine,
+    artist: notificationSubtitle,
+    album: "Cocoteo FM",
     onPlay: () => {
       if (!playbackIntent.current) void toggle();
     },
@@ -472,6 +488,66 @@ function Player({
         : errorKey === "streamLost"
           ? t.streamLostError
           : "";
+
+  const liveAriaLabel = hasStation
+    ? sample
+      ? t.switchToLive
+      : t.switchToSample
+    : t.liveBroadcast;
+
+  const handleToggleLive = () => {
+    if (hasStation) {
+      const wasPlaying = Boolean(audio.current && !audio.current.paused);
+      const nextSample = !sample;
+      playbackVersion.current++;
+      playbackIntent.current = !nextSample && wasPlaying;
+      setWantsPlayback(playbackIntent.current);
+      switchingSource.current = playbackIntent.current;
+      audio.current?.pause();
+      setErrorKey("");
+      setWaiting(false);
+      setSampleSelected(nextSample);
+      if (!nextSample && wasPlaying && !activeDj) {
+        void syncAndPlayLive();
+      }
+    } else if (audio.current) {
+      audio.current.currentTime = 0;
+    }
+  };
+
+  const handleLikeChange = (nextLiked: boolean, nextCount: number) => {
+    likeTouched.current = true;
+    likeSyncLockUntil.current = Date.now() + 3000;
+    const seq = ++likeRequestSeq.current;
+    setLiked(nextLiked);
+    setLikeCount(nextCount);
+    localStorage.setItem("cocoteo.liked", nextLiked ? "1" : "0");
+    void fetch("/api/station/like", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ liked: nextLiked }),
+    })
+      .then((r) =>
+        r.ok
+          ? (r.json() as Promise<{
+              count?: number;
+              liked?: boolean;
+            } | null>)
+          : null,
+      )
+      .then((data) => {
+        if (!data || seq !== likeRequestSeq.current) return;
+        if (typeof data.liked === "boolean") {
+          setLiked(data.liked);
+          localStorage.setItem("cocoteo.liked", data.liked ? "1" : "0");
+        }
+        if (typeof data.count === "number") setLikeCount(data.count);
+        likeSyncLockUntil.current = Date.now() + 1500;
+      })
+      .catch(() => {});
+  };
+
+  const isBusy = djId ? wantsPlayback && !djPlaying : waiting;
 
   return (
     <section
@@ -519,39 +595,9 @@ function Player({
           <button
             type="button"
             className="transport-live"
-            aria-label={
-              hasStation
-                ? sample
-                  ? t.switchToLive
-                  : t.switchToSample
-                : t.liveBroadcast
-            }
-            title={
-              hasStation
-                ? sample
-                  ? t.switchToLive
-                  : t.switchToSample
-                : t.liveBroadcast
-            }
-            onClick={() => {
-              if (hasStation) {
-                const wasPlaying = Boolean(audio.current && !audio.current.paused);
-                const nextSample = !sample;
-                playbackVersion.current++;
-                playbackIntent.current = !nextSample && wasPlaying;
-                setWantsPlayback(playbackIntent.current);
-                switchingSource.current = playbackIntent.current;
-                audio.current?.pause();
-                setErrorKey("");
-                setWaiting(false);
-                setSampleSelected(nextSample);
-                if (!nextSample && wasPlaying && !activeDj) {
-                  void syncAndPlayLive();
-                }
-              } else if (audio.current) {
-                audio.current.currentTime = 0;
-              }
-            }}
+            aria-label={liveAriaLabel}
+            title={liveAriaLabel}
+            onClick={handleToggleLive}
           >
             <span className="live-dot" aria-hidden="true" />
             <span>{t.liveBadge}</span>
@@ -572,7 +618,7 @@ function Player({
           className="play-button"
           onClick={toggle}
           aria-label={action}
-          aria-busy={djId ? wantsPlayback && !djPlaying : waiting}
+          aria-busy={isBusy}
           title={action}
         >
           {wantsPlayback ? (
@@ -596,37 +642,7 @@ function Player({
             className="transport-pulse-heart"
             liked={liked}
             count={likeCount}
-            onChange={(nextLiked, nextCount) => {
-              likeTouched.current = true;
-              likeSyncLockUntil.current = Date.now() + 3000;
-              const seq = ++likeRequestSeq.current;
-              setLiked(nextLiked);
-              setLikeCount(nextCount);
-              localStorage.setItem("cocoteo.liked", nextLiked ? "1" : "0");
-              void fetch("/api/station/like", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ liked: nextLiked }),
-              })
-                .then((r) =>
-                  r.ok
-                    ? (r.json() as Promise<{
-                        count?: number;
-                        liked?: boolean;
-                      } | null>)
-                    : null,
-                )
-                .then((data) => {
-                  if (!data || seq !== likeRequestSeq.current) return;
-                  if (typeof data.liked === "boolean") {
-                    setLiked(data.liked);
-                    localStorage.setItem("cocoteo.liked", data.liked ? "1" : "0");
-                  }
-                  if (typeof data.count === "number") setLikeCount(data.count);
-                  likeSyncLockUntil.current = Date.now() + 1500;
-                })
-                .catch(() => {});
-            }}
+            onChange={handleLikeChange}
             showCount
             icon="heart"
             idleOutline
@@ -721,10 +737,19 @@ function Player({
           setPlaying(false);
           setWaiting(true);
         }}
-        onPause={() => {
+        onPause={(e) => {
+          const el = e.currentTarget;
+          const reachedEnd =
+            el.ended ||
+            (Number.isFinite(el.duration) &&
+              el.duration > 0 &&
+              el.currentTime >= el.duration - 0.25);
+          if (reachedEnd && isPlaylist && playbackIntent.current) {
+            return;
+          }
           setPlaying(false);
           setWaiting(false);
-          if (!switchingSource.current && !djId && playbackIntent.current) {
+          if (!switchingSource.current && !reachedEnd && !djId && playbackIntent.current) {
             playbackIntent.current = false;
             setWantsPlayback(false);
           }

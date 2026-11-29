@@ -170,11 +170,59 @@ export default function Home() {
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({
-        "@context": "https://schema.org", "@type": "WebSite", name: "Cocoteo FM",
-        alternateName: "Cocoteo FM Radio", url: siteUrl + "/", inLanguage: "es",
-        description: translations.es.meta.description,
-      }) }} />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify({
+            "@context": "https://schema.org",
+            "@graph": [
+              {
+                "@type": "WebSite",
+                "@id": siteUrl + "/#website",
+                name: "Cocoteo FM",
+                alternateName: [
+                  "Cocoteo FM Radio",
+                  "Cocoteo FM GTA 6",
+                  "Cocoteo FM GTA VI",
+                ],
+                url: siteUrl + "/",
+                inLanguage: ["es", "en"],
+                description: translations.es.meta.description,
+              },
+              {
+                "@type": "RadioStation",
+                "@id": siteUrl + "/#radiostation",
+                name: "Cocoteo FM",
+                url: siteUrl + "/",
+                image: siteUrl + "/art/hero/hero-sunset.webp",
+                description: translations.es.meta.description,
+                genre: [
+                  "Latin",
+                  "Reggaeton",
+                  "Dembow",
+                  "Latin Trap",
+                  "Bachata",
+                  "Merengue",
+                ],
+                inLanguage: ["es", "en"],
+              },
+              {
+                "@type": "WebApplication",
+                "@id": siteUrl + "/#webapp",
+                name: "Cocoteo FM",
+                url: siteUrl + "/",
+                applicationCategory: "MultimediaApplication",
+                operatingSystem: "Any",
+                description: translations.es.meta.description,
+                author: {
+                  "@type": "Person",
+                  name: "José Manuel Mejía Medina",
+                },
+              },
+            ],
+          }),
+        }}
+      />
       <header
         className="site-header"
         data-menu-mounted={mobileMenu.mounted ? "true" : undefined}
@@ -186,6 +234,7 @@ export default function Home() {
             </a>
             <span className="brand-divider" aria-hidden="true" />
             <h1 id="station-title" className="nav-brand-logo">
+              <span className="sr-only">{t.meta.title}</span>
               <img className="cocoteo-logo" src="/art/cocoteo_fm_arqueado.svg" width={173} height={48} decoding="async" alt="Cocoteo FM" draggable={false} />
             </h1>
           </div>
