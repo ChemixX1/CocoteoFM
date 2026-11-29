@@ -261,6 +261,7 @@ export function TrackLibrary({ engine, autoDj, className }: TrackLibraryProps) {
           soundStart,
           soundEnd,
           buffer,
+          zoomPeaks: analyzed.zoomPeaks,
           peaks,
         })
         setRows((prev) => [...prev, row])
@@ -324,14 +325,18 @@ export function TrackLibrary({ engine, autoDj, className }: TrackLibraryProps) {
       let soundStart = row.soundStart
       let soundEnd = row.soundEnd
       let peaks = row.peaks
+      let preparedChannels: ArrayBuffer[] | undefined
+      let zoomPeaks: Float32Array | undefined
       if (row.url || skipMusical || soundEnd === undefined) {
-        const analyzed = await analyzeAudioOffThread(buffer, skipMusical)
+        const analyzed = await analyzeAudioOffThread(buffer, skipMusical, signal)
         signal?.throwIfAborted()
         grid = analyzed.grid
         key = analyzed.key
         gain = analyzed.gain
         soundStart = analyzed.soundStart
         soundEnd = analyzed.soundEnd
+        preparedChannels = analyzed.channels
+        zoomPeaks = analyzed.zoomPeaks
         peaks = analyzed.peaks
       }
       const track: Track = {
@@ -347,6 +352,8 @@ export function TrackLibrary({ engine, autoDj, className }: TrackLibraryProps) {
         soundStart,
         soundEnd,
         buffer,
+        preparedChannels,
+        zoomPeaks,
         peaks,
       }
       // Keep recent decoded PCM buffers bounded in memory.
@@ -376,15 +383,6 @@ export function TrackLibrary({ engine, autoDj, className }: TrackLibraryProps) {
       autoDj.setLocucionChangeHandler(null)
     }
   }, [autoDj, cabinaLocucionEvery])
-
-  // Cuando llegan pistas del repertorio de Cabina y nadie está mezclando manualmente, arranca Auto-DJ solo.
-  React.useEffect(() => {
-    if (!autoDj || catalog.length === 0) return
-    const timer = setTimeout(() => {
-      autoDj.notifyLibraryReady(catalog.length > 0)
-    }, 500)
-    return () => clearTimeout(timer)
-  }, [autoDj, catalog.length])
 
   // Alimentar al Auto-DJ siempre en orden aleatorio estricto (Fisher-Yates por ciclos completos):
   // ninguna canción ni locución puede repetirse hasta que hayan salido TODAS las de su categoría.
@@ -446,6 +444,10 @@ export function TrackLibrary({ engine, autoDj, className }: TrackLibraryProps) {
       autoDj.setCountsProvider(null)
     }
   }, [autoDj, materialize])
+
+  React.useEffect(() => {
+    autoDj?.notifyLibraryReady(catalog.length > 0)
+  }, [autoDj, catalog.length])
 
   const loadTrack = React.useCallback(async (row: LibraryRow, deckId: DeckId) => {
     autoDj?.notifyManualLoad(deckId)

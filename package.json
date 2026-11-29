@@ -1,6 +1,6 @@
 {
   "name": "cocoteo-fm",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Cocoteo FM — Emisora de radio online latina en vivo inspirada en Grand Theft Auto VI con reproductor Web Audio, chat en tiempo real, peticiones musicales y Centro de Control DJ (https://cocoteofm-cabina.vercel.app).",
   "homepage": "https://cocoteofm.vercel.app",
   "private": true,

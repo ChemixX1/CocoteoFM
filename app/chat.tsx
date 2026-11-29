@@ -265,6 +265,7 @@ function Chat({
     iconRef = useRef<HTMLDivElement>(null),
     list = useRef<HTMLDivElement>(null),
     field = useRef<HTMLInputElement>(null),
+    profileInputRef = useRef<HTMLInputElement>(null),
     stick = useRef(true),
     cooldownTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -577,7 +578,10 @@ function Chat({
                   data-selected={selectedChar === char.id || undefined}
                   aria-label={`${t.characterLabel} ${char.index}`}
                   aria-pressed={selectedChar === char.id}
-                  onClick={() => setSelectedChar(char.id)}
+                  onClick={() => {
+                    setSelectedChar(char.id);
+                    requestAnimationFrame(() => profileInputRef.current?.focus({ preventScroll: true }));
+                  }}
                 >
                   <img
                     className="character-avatar-img"
@@ -597,10 +601,10 @@ function Chat({
             ) : (
               <form className="profile-form" onSubmit={saveProfile}>
                 <input
+                  ref={profileInputRef}
                   className="profile-name-input"
                   aria-label={t.usernameAria}
                   placeholder={t.usernamePlaceholder}
-                  autoFocus
                   maxLength={24}
                   value={usernameDraft}
                   onChange={(e) => setUsernameDraft(e.target.value)}

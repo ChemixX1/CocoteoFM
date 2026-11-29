@@ -1,3 +1,4 @@
+import { copyPcmChannels } from "./pcm"
 import { HOT_CUE_COUNT, type LoopRegion, type Track } from "./types"
 
 interface WorkletMessage {
@@ -309,25 +310,18 @@ export class DeckEngine {
     return this.pendingLoad !== null
   }
 
-  async prepareTrack(resolve: (signal: AbortSignal) => Promise<Track>) {
+  async prepareTrack(resolve: (signal: AbortSignal) => Promise<Track>, owner?: AbortSignal) {
     this.pendingLoad?.abort()
     const load = new AbortController()
+    const signal = owner ? AbortSignal.any([load.signal, owner]) : load.signal
     this.pendingLoad = load
     this.emit()
     try {
-      const track = await resolve(load.signal)
-      load.signal.throwIfAborted()
-      // Copy PCM channels asynchronously across frames so transferring to the
-      // AudioWorklet happens in O(1) without stalling the live audio/WebRTC thread.
-      const buf = track.buffer
-      const channels: ArrayBuffer[] = []
-      for (let c = 0; c < Math.min(buf.numberOfChannels, 2); c++) {
-        await new Promise((r) => setTimeout(r, 0))
-        load.signal.throwIfAborted()
-        const data = new Float32Array(buf.length)
-        buf.copyFromChannel(data, c)
-        channels.push(data.buffer)
-      }
+      const track = await resolve(signal)
+      signal.throwIfAborted()
+      const channels = track.preparedChannels ?? await copyPcmChannels(track.buffer, signal)
+      signal.throwIfAborted()
+      delete track.preparedChannels
       this.pendingLoad = null
       this.applyLoadedTrack(track, channels)
     } finally {
@@ -463,11 +457,11 @@ export class DeckEngine {
 
   // ----- transport -----
 
-  async play() {
+  async play(signal?: AbortSignal) {
     if (!this.track || this._playing) return
     const revision = this.trackRevision
     if (this.ctx.state === "suspended") await this.ctx.resume()
-    if (revision !== this.trackRevision) return
+    if (signal?.aborted || revision !== this.trackRevision) return
     if (this.posSeconds >= this.duration - 0.01) {
       this.posSeconds = 0
       this.post({ t: "seek", s: 0 })

@@ -38,6 +38,9 @@ export interface Track {
   soundStart?: number
   /** Last second with real audible sound (skipping trailing silence / empty tail). */
   soundEnd?: number
+  /** Transfer once to the worklet after background analysis. */
+  preparedChannels?: ArrayBuffer[]
+  zoomPeaks?: Float32Array
   buffer: AudioBuffer
   peaks: Float32Array
 }

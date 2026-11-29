@@ -324,7 +324,7 @@ function AutoDjControls({ autoDj }: { autoDj: AutoDj }) {
           type="button"
           variant="outline"
           size="sm"
-          disabled={autoDj.phase === "mixing"}
+          disabled={autoDj.phase !== "playing"}
           onClick={() => void autoDj.skipNow()}
           aria-label="Mezclar ahora la siguiente pista"
           title="Mezclar ahora la pista siguiente (Plato B → Plato A)"

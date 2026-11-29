@@ -2,7 +2,7 @@ import type { AudioEngine } from "./audio-engine"
 import type { DeckEngine } from "./deck-engine"
 import type { DeckId, Track, TrackKind } from "./types"
 
-export type AutoDjPhase = "idle" | "playing" | "mixing"
+export type AutoDjPhase = "idle" | "starting" | "playing" | "mixing"
 export type LocucionMode = "decks"
 type MixStyle =
   | "echo-swap"
@@ -91,6 +91,7 @@ export class AutoDj {
   private preloading = false
   private promoting = false
   private idleAutoPreloaded = false
+  private session: AbortController | null = null
   private generation = 0
   private styleCursor = 0
   private fade: {
@@ -305,7 +306,7 @@ export class AutoDj {
 
   private async requestTrack(
     preferredKind: TrackKind,
-    signal: AbortSignal = new AbortController().signal
+    signal: AbortSignal
   ): Promise<Track | null> {
     if (!this.provider) return null
     const excludeIds = this.loadedTrackIds()
@@ -345,7 +346,7 @@ export class AutoDj {
           throw new DOMException("Preload cancelled", "AbortError")
         }
         return track
-      })
+      }, this.session?.signal)
       if (generation !== this.generation || !this.active) return
       const loaded = nextDeck.track as Track | null
       if (loaded) {
@@ -358,7 +359,7 @@ export class AutoDj {
     } catch {
       /* ignore cancelled or empty preload */
     } finally {
-      this.preloading = false
+      if (generation === this.generation) this.preloading = false
     }
   }
 
@@ -554,35 +555,41 @@ export class AutoDj {
     this.manuallyDisabled = false
     this.cancelSettle()
     const generation = ++this.generation
-    const { A, B } = this.engine.decks
+    const session = new AbortController()
+    this.session = session
+    this.active = true
+    this.phase = "starting"
+    this.emit()
+    this.bindGestureAudioUnlock()
+    void this.engine.resume().catch(() => {})
 
-    // Asegurar que Plato A sea SIEMPRE el que reproduce la pista actual
-    if (!A.playing && B.playing && B.track) {
-      await this.engine.promoteDeckBToDeckA()
-      if (generation !== this.generation) return false
-    } else if (!A.track && B.track) {
-      await this.engine.promoteDeckBToDeckA()
-      if (generation !== this.generation) return false
-    } else if (A.playing && B.playing && B.audibleLevel > A.audibleLevel) {
-      await this.engine.promoteDeckBToDeckA()
-      if (generation !== this.generation) return false
-    } else if (!A.track && !B.track) {
-      const first = await this.requestTrack("music")
-      if (generation !== this.generation) return false
-      if (!first) {
+    const decks = this.engine.decks
+    if (decks.B.track && (!decks.A.track || (decks.B.playing &&
+        (!decks.A.playing || decks.B.audibleLevel > decks.A.audibleLevel)))) {
+      this.engine.promoteDeckBToDeckA()
+    }
+    const { A, B } = decks
+    if (!A.track) {
+      try {
+        await A.prepareTrack(async signal => {
+          const first = await this.requestTrack("music", signal)
+          if (!first) throw new Error("No tracks available")
+          return first
+        }, session.signal)
+      } catch {
+        if (generation !== this.generation) return false
+        this.active = false
+        this.phase = "idle"
+        this.unlockCleanup?.()
+        this.session = null
         if (!opts?.silentToast) {
-          this.onEvent?.(
-            "Auto-DJ necesita pistas",
-            "Sube o agrega canciones o locuciones a la biblioteca primero."
-          )
+          this.onEvent?.("Auto-DJ necesita pistas", "Agrega una pista disponible en la biblioteca.")
         }
+        this.emit()
         return false
       }
-      await A.prepareTrack(async () => first)
-      if (generation !== this.generation) return false
     }
-
-    this.active = true
+    if (generation !== this.generation) return false
     this.phase = "playing"
     this.preparing = false
     this.preloading = false
@@ -592,8 +599,6 @@ export class AutoDj {
     this.songsSinceLocucion = A.track?.kind === "locucion" ? 0 : 1
 
     this.cleanDeckState(A)
-    this.bindGestureAudioUnlock()
-    void this.engine.resume().catch(() => {})
     if (generation !== this.generation) return false
 
     if (B.playing) {
@@ -608,8 +613,9 @@ export class AutoDj {
       if (A.track?.kind === "locucion") {
         A.setRate(1)
       }
-      await A.play().catch(() => {})
+      await A.play(session.signal).catch(() => {})
     }
+    if (generation !== this.generation) return false
     if (A.track) {
       this.onTrackPlayed?.(A.track)
     }
@@ -640,6 +646,9 @@ export class AutoDj {
   stop() {
     this.generation++
     this.manuallyDisabled = true
+    this.session?.abort()
+    this.session = null
+    this.unlockCleanup?.()
     if (!this.active) return
 
     const wasMixing = this.phase === "mixing" && this.fade !== null
@@ -719,7 +728,6 @@ export class AutoDj {
     if (this.phase === "mixing" && this.fade) {
       const t = (performance.now() - this.fade.start) / this.fade.duration
       if (t >= 1) {
-        const generation = this.generation
         const finishedFade = this.fade
         this.promoting = true
         this.fade = null
@@ -733,11 +741,7 @@ export class AutoDj {
 
         // Promover sin cortes la pista entrante de Plato B hacia Plato A
         // para que A sea siempre «lo actual» y B cargue enseguida «lo que sigue».
-        await this.engine.promoteDeckBToDeckA()
-        if (generation !== this.generation || !this.active) {
-          this.promoting = false
-          return
-        }
+        this.engine.promoteDeckBToDeckA()
 
         this.cleanDeckState(live)
         this.phase = "playing"
@@ -745,7 +749,7 @@ export class AutoDj {
         this.promoting = false
         this.idleAutoPreloaded = false
 
-        const nowTrack = live.track
+        const nowTrack = this.engine.decks.A.track
         if (nowTrack?.kind === "locucion") {
           this.songsSinceLocucion = 0
         } else {
@@ -832,26 +836,17 @@ export class AutoDj {
   private async beginTransition(live: DeckEngine, next: DeckEngine, mixSeconds: number) {
     const generation = this.generation
     try {
-      let waitLoops = 0
-      while (next.loading && waitLoops < 25) {
-        await new Promise((r) => setTimeout(r, 120))
-        waitLoops++
-        if (generation !== this.generation || !this.active) return
+      if (next.loading) return
+      if (!next.track) {
+        await next.prepareTrack(async signal => {
+          const track = await this.requestTrack(this.computeNextDeckKind(), signal)
+          if (!track) throw new Error("No tracks available")
+          return track
+        }, this.session?.signal)
       }
-
-      let track = next.track
-      if (!track) {
-        const preferredKind = this.computeNextDeckKind()
-        track = await this.requestTrack(preferredKind)
-        if (generation !== this.generation || !this.active) return
-        if (!track) {
-          this.preparing = false
-          return
-        }
-        const resolvedTrack = track
-        await next.prepareTrack(async () => resolvedTrack)
-        if (generation !== this.generation || !this.active) return
-      }
+      if (generation !== this.generation || !this.active) return
+      const track = next.track
+      if (!track) return
 
       this.cleanDeckState(live)
       this.cleanDeckState(next)
@@ -867,23 +862,22 @@ export class AutoDj {
 
       if (isLocucion) {
         next.setFader(0.86)
-        await next.play()
+        await next.play(this.session?.signal)
       } else {
         if (!liveIsLocucion) {
           next.setEq("low", -0.78)
           next.setFilter(0.22)
           next.setFader(0.78)
         }
-        await next.play()
+        await next.play(this.session?.signal)
         if (live.playing && !liveIsLocucion) {
           await new Promise((r) => setTimeout(r, 200))
           if (generation !== this.generation || !this.active) return
           next.syncTo(live)
         }
       }
-      this.onTrackPlayed?.(track)
-
       if (generation !== this.generation || !this.active) return
+      this.onTrackPlayed?.(track)
 
       const currentCrossfade = Math.min(this.engine.crossfade, 0.85)
       const style: MixStyle =
@@ -917,7 +911,9 @@ export class AutoDj {
       )
       this.emit()
     } catch {
-      if (generation === this.generation) this.preparing = false
+      // A manual load or stop can supersede this transition.
+    } finally {
+      if (generation === this.generation && this.phase !== "mixing") this.preparing = false
     }
   }
 }

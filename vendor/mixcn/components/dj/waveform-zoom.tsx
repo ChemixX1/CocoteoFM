@@ -3,8 +3,6 @@
 import * as React from "react"
 
 import type { DeckEngine } from "@/vendor/mixcn/lib/dj/deck-engine"
-import { computePeaks } from "@/vendor/mixcn/lib/dj/peaks"
-import type { Track } from "@/vendor/mixcn/lib/dj/types"
 import { cn } from "@/vendor/mixcn/lib/utils"
 
 interface WaveformZoomProps {
@@ -12,19 +10,6 @@ interface WaveformZoomProps {
   /** Seconds of audio visible across the strip. */
   windowSeconds?: number
   className?: string
-}
-
-// High-resolution peaks per track, computed once on demand.
-const zoomPeaksCache = new WeakMap<Track, Float32Array>()
-const ZOOM_PPS = 120 // peak buckets per second
-
-function zoomPeaksFor(track: Track): Float32Array {
-  let peaks = zoomPeaksCache.get(track)
-  if (!peaks) {
-    peaks = computePeaks(track.buffer, Math.ceil(track.duration * ZOOM_PPS))
-    zoomPeaksCache.set(track, peaks)
-  }
-  return peaks
 }
 
 /**
@@ -89,7 +74,8 @@ export function WaveformZoom({ deck, windowSeconds = 8, className }: WaveformZoo
         return
       }
 
-      const peaks = zoomPeaksFor(track)
+      const peaks = track.zoomPeaks ?? track.peaks
+      const bucketsPerSecond = peaks.length / track.duration
       const pos = deck.position
       const tStart = pos - windowSeconds / 2
       const secPerPx = windowSeconds / w
@@ -99,7 +85,7 @@ export function WaveformZoom({ deck, windowSeconds = 8, className }: WaveformZoo
       for (let x = 0; x < w; x++) {
         const t = tStart + x * secPerPx
         if (t < 0 || t >= track.duration) continue
-        const idx = Math.floor(t * ZOOM_PPS)
+        const idx = Math.floor(t * bucketsPerSecond)
         const amp = Math.max((peaks[idx] ?? 0) * (mid - 2), 0.5)
         ctx.fillStyle = t <= pos ? colors.primary : colors.muted
         ctx.globalAlpha = t <= pos ? 0.9 : 0.45

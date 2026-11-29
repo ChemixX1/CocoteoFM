@@ -1,3 +1,4 @@
+import { copyPcmChannels } from "./pcm"
 import type { WorkerAnalyzeRequest, WorkerAnalyzeResponse } from "./analyzer.worker"
 import { computeAutoGain } from "./autogain"
 import { analyzeBeatGrid } from "./beatgrid"
@@ -13,6 +14,7 @@ export interface OffThreadAnalysisResult {
   gain: number
   soundStart: number
   soundEnd: number
+  zoomPeaks: Float32Array
   peaks: Float32Array
 }
 
@@ -42,6 +44,7 @@ function getAnalyzerWorker(): Worker | null {
           gain: msg.gain,
           soundStart: msg.soundStart,
           soundEnd: msg.soundEnd,
+          zoomPeaks: new Float32Array(msg.zoomPeaks),
           peaks: new Float32Array(msg.peaks),
         })
       }
@@ -80,16 +83,10 @@ export async function decodeAudioIsolated(
  */
 export async function analyzeAudioOffThread(
   buffer: AudioBuffer,
-  skipMusical: boolean
+  skipMusical: boolean,
+  signal?: AbortSignal
 ): Promise<OffThreadAnalysisResult> {
-  const numCh = Math.min(buffer.numberOfChannels, 2)
-  const channels: ArrayBuffer[] = []
-  for (let c = 0; c < numCh; c++) {
-    await yieldMacrotask()
-    const copy = new Float32Array(buffer.length)
-    buffer.copyFromChannel(copy, c)
-    channels.push(copy.buffer)
-  }
+  const channels = await copyPcmChannels(buffer, signal)
 
   const worker = getAnalyzerWorker()
   if (!worker) {
@@ -101,7 +98,7 @@ export async function analyzeAudioOffThread(
     const gain = computeAutoGain(buffer)
     const peaks = computePeaks(buffer)
     const { soundStart, soundEnd } = detectSoundBounds(buffer, peaks, skipMusical)
-    return { channels, grid, key, gain, soundStart, soundEnd, peaks }
+    return { channels, grid, key, gain, soundStart, soundEnd, peaks, zoomPeaks: peaks }
   }
 
   const id = seq++

@@ -21,6 +21,7 @@ export interface WorkerAnalyzeResponse {
   gain: number
   soundStart: number
   soundEnd: number
+  zoomPeaks: ArrayBuffer
   peaks: ArrayBuffer
 }
 
@@ -69,6 +70,8 @@ ctx.onmessage = async (event: MessageEvent<WorkerAnalyzeRequest>) => {
   const { soundStart, soundEnd } = detectSoundBounds(shim, peaksArr, skipMusical)
   const peaksBuffer = peaksArr.buffer.slice(0) as ArrayBuffer
 
+  const zoomPeaks = computePeaks(shim, Math.max(1, Math.ceil(shim.duration * 120))).buffer as ArrayBuffer
+
   const response: WorkerAnalyzeResponse = {
     id,
     channels: rawBuffers,
@@ -77,7 +80,8 @@ ctx.onmessage = async (event: MessageEvent<WorkerAnalyzeRequest>) => {
     gain,
     soundStart,
     soundEnd,
+    zoomPeaks,
     peaks: peaksBuffer,
   }
-  ctx.postMessage(response, [...rawBuffers, peaksBuffer])
+  ctx.postMessage(response, [...rawBuffers, peaksBuffer, zoomPeaks])
 }

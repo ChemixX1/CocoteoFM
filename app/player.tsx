@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import PulseHeart from "@/components/PulseHeart";
 import { useDjAudio, useDjSession } from "./use-dj-live";
+import { useMediaSession } from "./use-media-session";
 import { usePlayerVisuals } from "./use-player-visuals";
 import { pollRadioStatus } from "./poll-radio-status";
 import { type Lang, translations } from "@/lib/i18n";
@@ -43,9 +44,7 @@ type StationState = {
   live?: { id: string; title: string; artist: string } | null;
 };
 
-function sampleSource(el: HTMLAudioElement | null) {
-  return el?.canPlayType("audio/flac") ? "/audio/atardecer.flac" : "/audio/atardecer.wav";
-}
+const sampleSource = "/audio/atardecer.mp3";
 
 function Player({
   onPlaying,
@@ -100,6 +99,10 @@ function Player({
   const djPlaying = useDjAudio(wantsPlayback ? djId : null, context, analyser, muted ? 0 : volume / 100);
   const playing = djId ? djPlaying : regularPlaying;
   const { canvas, rotor } = usePlayerVisuals(playing, analyser);
+  const playbackIntent = useRef(false);
+  const playbackVersion = useRef(0);
+  const switchingSource = useRef(false);
+  const stationRequest = useRef<Promise<StationState | null> | null>(null);
   const previousDj = useRef<string | null>(null);
 
   useEffect(() => {
@@ -108,12 +111,13 @@ function Player({
 
   useEffect(() => {
     const el = audio.current;
-    const selectedSource = sample ? sampleSource(el) : station.stream;
+    if (!sampleSelected && !station.fetchedAtMs) return;
+    const selectedSource = sample ? sampleSource : station.stream;
     // Setting src a second time aborts play() when React renders a track switch.
     if (el && !djId && selectedSource && el.getAttribute("src") !== selectedSource) el.src = selectedSource;
-  }, [sample, station.stream, djId]);
+  }, [sample, sampleSelected, station.stream, station.fetchedAtMs, djId]);
 
-  const fetchStation = useCallback(async (signal = AbortSignal.timeout?.(6500)): Promise<StationState | null> => {
+  const requestStation = useCallback(async (signal = AbortSignal.timeout?.(6500)): Promise<StationState | null> => {
     try {
       const r = await fetch("/api/station", { cache: "no-store", signal });
       if (!r.ok) return null;
@@ -155,6 +159,15 @@ function Player({
     }
   }, []);
 
+  const fetchStation = useCallback((signal?: AbortSignal) => {
+    if (stationRequest.current) return stationRequest.current;
+    const request = requestStation(signal).finally(() => {
+      if (stationRequest.current === request) stationRequest.current = null;
+    });
+    stationRequest.current = request;
+    return request;
+  }, [requestStation]);
+
   const ensureAudioContext = useCallback(() => {
     const el = audio.current;
     if (!el) return;
@@ -162,7 +175,7 @@ function Player({
       const ac = new AudioContext();
       context.current = ac;
       const meter = ac.createAnalyser();
-      meter.fftSize = 512;
+      meter.fftSize = 2048;
       meter.smoothingTimeConstant = 0.72;
       ac.createMediaElementSource(el).connect(meter);
       meter.connect(ac.destination);
@@ -175,10 +188,11 @@ function Player({
       const el = audio.current;
       if (!el) return;
       ensureAudioContext();
-      await context.current?.resume();
+      const resume = context.current?.resume();
 
       const sameSrc = el.getAttribute("src") === src;
       if (!sameSrc || el.error) {
+        switchingSource.current = true;
         pendingSeekSec.current = seekSec;
         el.src = src;
         el.load();
@@ -193,7 +207,7 @@ function Player({
           pendingSeekSec.current = seekSec;
         }
       }
-      await el.play();
+      await Promise.all([el.play(), resume?.catch(() => {})]);
     },
     [ensureAudioContext],
   );
@@ -201,11 +215,18 @@ function Player({
   const syncAndPlayLive = useCallback(async () => {
     setErrorKey("");
     setWaiting(true);
+    const version = playbackVersion.current;
     try {
       const fresh = await fetchStation();
+      if (!playbackIntent.current || version !== playbackVersion.current) return;
+      if (fresh?.live) {
+        setStation(fresh);
+        setSampleSelected(false);
+        return;
+      }
       if (!fresh || !fresh.stream) {
         setSampleSelected(true);
-        await playUrlAtOffset(sampleSource(audio.current), null);
+        await playUrlAtOffset(sampleSource, null);
         return;
       }
       setStation(fresh);
@@ -213,19 +234,29 @@ function Player({
       const seek = fresh.mode === "playlist" ? (fresh.offsetSec ?? 0) : null;
       await playUrlAtOffset(fresh.stream, seek);
     } catch {
-      setWaiting(false);
+      switchingSource.current = false;
+      if (version === playbackVersion.current) {
+        playbackIntent.current = false;
+        setWantsPlayback(false);
+        setWaiting(false);
+        setErrorKey("streamLost");
+      }
     }
   }, [fetchStation, playUrlAtOffset]);
 
   useEffect(() => {
     const wasLive = previousDj.current;
     previousDj.current = djId;
-    if (djId) audio.current?.pause();
+    if (djId) {
+      playbackVersion.current++;
+      audio.current?.pause();
+    }
     else if (wasLive && wantsPlayback && !sampleSelected) void syncAndPlayLive();
   }, [djId, wantsPlayback, sampleSelected, syncAndPlayLive]);
 
   const advancePlaylistTrack = useCallback(async () => {
     const current = stationRef.current;
+    const version = playbackVersion.current;
     setErrorKey("");
     setWaiting(true);
 
@@ -264,7 +295,7 @@ function Player({
       }
     }
 
-    await syncAndPlayLive();
+    if (version === playbackVersion.current && playbackIntent.current) await syncAndPlayLive();
   }, [fetchStation, playUrlAtOffset, syncAndPlayLive]);
 
   useEffect(() => {
@@ -309,6 +340,9 @@ function Player({
       active = false;
       cancelAnimationFrame(raf);
       stopPolling();
+      stationRequest.current = null;
+      playbackIntent.current = false;
+      playbackVersion.current++;
       void context.current?.close();
     };
   }, [fetchStation]);
@@ -345,25 +379,32 @@ function Player({
   async function toggle() {
     const el = audio.current;
     if (!el) return;
-    if ((djId && wantsPlayback) || (!djId && !el.paused)) {
+    const version = ++playbackVersion.current;
+    if (playbackIntent.current) {
+      playbackIntent.current = false;
       setWantsPlayback(false);
+      setWaiting(false);
       el.pause();
       return;
     }
+    playbackIntent.current = true;
+    setWantsPlayback(true);
     setErrorKey("");
     setWaiting(true);
     try {
       ensureAudioContext();
-      await context.current?.resume();
-      setWantsPlayback(true);
+      // Unlock audio in the click handler, including when the station is still resolving.
+      if (djId || (!sampleSelected && !station.fetchedAtMs)) {
+        void context.current?.resume().catch(() => {});
+      }
       if (djId) return;
 
-      if (!sampleSelected && !station.stream) {
+      if (!sampleSelected && !station.fetchedAtMs) {
         await syncAndPlayLive();
         return;
       }
-      if (sampleSelected) {
-        await playUrlAtOffset(sampleSource(audio.current), null);
+      if (sample) {
+        await playUrlAtOffset(sampleSource, null);
         return;
       }
 
@@ -376,7 +417,6 @@ function Player({
         const dur = station.durationSec ?? 0;
         if (
           station.stream &&
-          elapsedSinceFetch < 15 &&
           dur > 2 &&
           estimatedOffset < dur - 2
         ) {
@@ -387,15 +427,39 @@ function Player({
         return;
       }
 
-      if (el.error || !el.getAttribute("src")) el.load();
-      await el.play();
+      await playUrlAtOffset(station.stream, null);
     } catch {
+      switchingSource.current = false;
+      if (version !== playbackVersion.current) return;
+      playbackIntent.current = false;
       setWantsPlayback(false);
       setWaiting(false);
     }
   }
 
-  const action = playing
+  const currentTitle = sample
+    ? t.sampleTitle
+    : activeDj?.title || station.title || t.defaultTitle;
+  const currentArtist = sample
+    ? t.sampleArtist
+    : activeDj?.artist || station.artist || t.defaultArtist;
+  const currentAlbum = sample ? "Cocoteo FM" : `Cocoteo FM · ${t.liveBadge}`;
+
+  useMediaSession({
+    active: wantsPlayback,
+    playing,
+    title: currentTitle,
+    artist: currentArtist,
+    album: currentAlbum,
+    onPlay: () => {
+      if (!playbackIntent.current) void toggle();
+    },
+    onPause: () => {
+      if (playbackIntent.current) void toggle();
+    },
+  });
+
+  const action = wantsPlayback
     ? t.pause
     : sample
       ? t.listenSample
@@ -416,8 +480,8 @@ function Player({
       aria-label={t.sectionAria}
     >
       <div className="track-floating">
-        <h2>{sample ? t.sampleTitle : activeDj?.title || station.title || t.defaultTitle}</h2>
-        <p>{sample ? t.sampleArtist : activeDj?.artist || station.artist || t.defaultArtist}</p>
+        <h2>{currentTitle}</h2>
+        <p>{currentArtist}</p>
       </div>
 
       <div className="player-stage">
@@ -472,11 +536,14 @@ function Player({
             onClick={() => {
               if (hasStation) {
                 const wasPlaying = Boolean(audio.current && !audio.current.paused);
+                const nextSample = !sample;
+                playbackVersion.current++;
+                playbackIntent.current = !nextSample && wasPlaying;
+                setWantsPlayback(playbackIntent.current);
+                switchingSource.current = playbackIntent.current;
                 audio.current?.pause();
                 setErrorKey("");
                 setWaiting(false);
-                const nextSample = !sample;
-                if (nextSample) setWantsPlayback(false);
                 setSampleSelected(nextSample);
                 if (!nextSample && wasPlaying && !activeDj) {
                   void syncAndPlayLive();
@@ -495,15 +562,6 @@ function Player({
             className="transport-step"
             aria-label={t.previousRestart}
             title={t.previousRestart}
-            onClick={() => {
-              if (!audio.current) return;
-              if (djId) return;
-              if (isPlaylist && playingRef.current) {
-                void syncAndPlayLive();
-              } else {
-                audio.current.currentTime = 0;
-              }
-            }}
           >
             <SkipBack size={28} fill="currentColor" />
           </button>
@@ -517,7 +575,7 @@ function Player({
           aria-busy={djId ? wantsPlayback && !djPlaying : waiting}
           title={action}
         >
-          {playing ? (
+          {wantsPlayback ? (
             <Pause size={40} fill="currentColor" strokeWidth={1.5} />
           ) : (
             <Play size={40} fill="currentColor" strokeWidth={1.5} />
@@ -530,18 +588,6 @@ function Player({
             className="transport-step"
             aria-label={t.next}
             title={t.next}
-            onClick={() => {
-              const el = audio.current;
-              if (!el || djId) return;
-              if (sample && Number.isFinite(el.duration) && el.duration > 0) {
-                el.currentTime = (el.currentTime + 12) % el.duration;
-              } else if (isPlaylist) {
-                void syncAndPlayLive();
-              } else if (!el.paused) {
-                el.load();
-                void el.play().catch(() => {});
-              }
-            }}
           >
             <SkipForward size={28} fill="currentColor" />
           </button>
@@ -638,12 +684,18 @@ function Player({
 
       <audio
         ref={audio}
-        preload="none"
+        preload={djId ? "none" : isPlaylist ? "auto" : "metadata"}
         crossOrigin="anonymous"
         onLoadedMetadata={() => {
           const el = audio.current;
-          if (!el || pendingSeekSec.current === null) return;
-          const target = pendingSeekSec.current;
+          if (!el) return;
+          const current = stationRef.current;
+          const warmOffset = !playbackIntent.current && !sample && current.mode === "playlist" &&
+            current.stream === el.getAttribute("src") && current.fetchedAtMs
+            ? (current.offsetSec ?? 0) + (Date.now() - current.fetchedAtMs) / 1000
+            : null;
+          const target = pendingSeekSec.current ?? warmOffset;
+          if (target === null) return;
           pendingSeekSec.current = null;
           if (Number.isFinite(el.duration) && el.duration > 1) {
             el.currentTime = Math.min(
@@ -655,7 +707,12 @@ function Player({
           }
         }}
         onPlaying={() => {
+          switchingSource.current = false;
           consecutiveTrackErrors.current = 0;
+          if (!djId && !playbackIntent.current) {
+            playbackIntent.current = true;
+            setWantsPlayback(true);
+          }
           setPlaying(true);
           setWaiting(false);
           setErrorKey("");
@@ -667,16 +724,25 @@ function Player({
         onPause={() => {
           setPlaying(false);
           setWaiting(false);
+          if (!switchingSource.current && !djId && playbackIntent.current) {
+            playbackIntent.current = false;
+            setWantsPlayback(false);
+          }
         }}
         onEnded={() => {
-          if (isPlaylist) {
+          switchingSource.current = false;
+          if (isPlaylist && playbackIntent.current) {
             void advancePlaylistTrack();
             return;
           }
           setPlaying(false);
           setWaiting(false);
+          playbackIntent.current = false;
+          setWantsPlayback(false);
         }}
         onError={() => {
+          switchingSource.current = false;
+          if (!playbackIntent.current || djId) return;
           if (isPlaylist && consecutiveTrackErrors.current < 2) {
             consecutiveTrackErrors.current += 1;
             void advancePlaylistTrack();
@@ -684,6 +750,8 @@ function Player({
           }
           setPlaying(false);
           setWaiting(false);
+          playbackIntent.current = false;
+          setWantsPlayback(false);
           setErrorKey(sample ? "sample" : "streamLost");
         }}
       />

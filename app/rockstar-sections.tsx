@@ -240,7 +240,7 @@ export const GameShelf = memo(function GameShelf({ lang }: { lang: Lang }) {
       </div>
       <div className="wrap shelf-footer" lang="en">
         <p>
-          This project is not created for monetization purposes, and if Rockstar requests the rights, I will transfer them completely. Contact via{" "}
+          This project was developed by José Manuel Mejía Medina and is not created for monetization purposes; if Rockstar requests the rights, I will transfer them completely. Contact via{" "}
           <a href="mailto:jose.1manuel2k@gmail.com">Email</a>. All rights reserved.
         </p>
       </div>
