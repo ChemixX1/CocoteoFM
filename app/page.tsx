@@ -36,12 +36,12 @@ const RadioHero = memo(function RadioHero({ lang }: { lang: Lang }) {
       data-inview={inView ? "true" : "false"}
     >
       <picture style={{ display: "contents" }}>
-        <source media="(max-width: 520px)" srcSet="/art/hero-sunset-phone.webp" />
-        <source media="(max-width: 860px)" srcSet="/art/hero-sunset-tablet.webp" />
+        <source media="(max-width: 520px)" srcSet="/art/hero/hero-sunset-phone.webp" />
+        <source media="(max-width: 860px)" srcSet="/art/hero/hero-sunset-tablet.webp" />
         <img
           className="scene-image"
-          src="/art/hero-sunset.webp"
-          srcSet="/art/hero-sunset-1200.webp 1200w, /art/hero-sunset.webp 1672w"
+          src="/art/hero/hero-sunset.webp"
+          srcSet="/art/hero/hero-sunset-1200.webp 1200w, /art/hero/hero-sunset.webp 1672w"
           sizes="100vw"
           width={1672}
           height={941}

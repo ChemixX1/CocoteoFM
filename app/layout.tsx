@@ -5,7 +5,7 @@ import "./globals.css";
 import { siteUrl } from "@/lib/site-url";
 
 const cover = {
-  url: "/art/hero-sunset.webp",
+  url: "/art/hero/hero-sunset.webp",
   width: 1672,
   height: 941,
   alt: "Atardecer de la portada de Cocoteo FM",

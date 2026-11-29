@@ -236,8 +236,8 @@ function Player({
         stream: immediateNext.stream,
         trackId: immediateNext.trackId,
         kind: immediateNext.kind,
-        title: immediateNext.title,
-        artist: immediateNext.artist,
+        title: immediateNext.kind === "locucion" ? current.title : immediateNext.title,
+        artist: immediateNext.kind === "locucion" ? current.artist : immediateNext.artist,
         artwork: immediateNext.artwork,
         durationSec: immediateNext.durationSec,
         offsetSec: 0,
@@ -586,7 +586,7 @@ function Player({
             idleOutline
             size={28}
             corner={24}
-            likedColor="#ff4d6d"
+            likedColor="#ff0d24"
             idleColor="#8b8b93"
             pillColor="#261626db"
             textColor="#f5f5f5"

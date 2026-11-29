@@ -1241,7 +1241,7 @@ button.p1-nav-toggle:focus-visible {
 }
 .station-description {
   position: absolute;
-  transform: translateY(70px);
+  transform: translateY(56px);
   top: 100%;
   inset-inline: 0;
   margin: 20px auto 0;
@@ -1597,6 +1597,8 @@ button.p1-nav-toggle:focus-visible {
   white-space: nowrap;
 }
 .transport-pulse-heart .pulse-heart-pill {
+  min-height: 41px;
+  padding-block: 0;
   background: linear-gradient(150deg, #261626db, #341527d9 58%, #201521eb);
   box-shadow: 0 6px 18px #2b0c2055;
   transition: background 0.18s;
@@ -1617,7 +1619,7 @@ button.p1-nav-toggle:focus-visible {
 .transport-pulse-heart .pulse-heart-count {
   font-family: "Anta", "DM Sans", Arial, sans-serif;
   font-weight: 400;
-  font-size: 16px;
+  font-size: 14px;
   letter-spacing: -0.1px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -2109,7 +2111,7 @@ button.p1-nav-toggle:focus-visible {
 .rx-sprite {
   display: block;
   transform-origin: 50% 80%;
-  animation: rx-sway var(--rx-tempo) cubic-bezier(.32, 0, .38, 1) calc(var(--rx-i) * -170ms) infinite;
+  animation: rx-sway var(--rx-tempo) ease-in-out calc(var(--rx-i) * -85ms) infinite;
 }
 .messages .message:not(:nth-last-child(-n+6)) .rx-sprite {
   animation: none;
@@ -2118,15 +2120,23 @@ button.p1-nav-toggle:focus-visible {
 .radio-hero[data-inview="false"] .rx-sprite {
   animation-play-state: paused;
 }
-@media (pointer: coarse) {
-  .quick-reactions .quick-reaction-btn:not(:active) .rx-sprite {
-    animation: none;
+.quick-reaction-art {
+  display: inline-flex;
+  gap: 2px;
+  transform-origin: center bottom;
+}
+.quick-reaction-art .rx-sprite {
+  animation: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .radio-hero[data-inview="true"] .quick-reaction-art {
+    animation: rx-sway calc(var(--rx-tempo) * 1.25) ease-in-out infinite;
   }
 }
-.rx-rose  { --rx-tempo: 1.35s; --rx-lean: -4deg; }
-.rx-bolt  { --rx-tempo: 1.05s; --rx-lean: 3deg; }
-.rx-alien { --rx-tempo: 1.45s; --rx-lean: 0deg; }
-.rx-flame { --rx-tempo: 1.15s; --rx-lean: -2deg; }
+.rx-rose  { --rx-tempo: 1.08s; --rx-lean: -3deg; }
+.rx-bolt  { --rx-tempo: .86s; --rx-lean: 3deg; }
+.rx-alien { --rx-tempo: 1.16s; --rx-lean: 1deg; }
+.rx-flame { --rx-tempo: .94s; --rx-lean: -2deg; }
 @keyframes msg-enter {
   0% {
     opacity: 0;
@@ -2139,8 +2149,8 @@ button.p1-nav-toggle:focus-visible {
 }
 @keyframes rx-sway {
   0%, 100% { transform: translateY(0) rotate(0deg); }
-  34% { transform: translateY(-2.5px) rotate(var(--rx-lean)); }
-  78% { transform: translateY(.4px) rotate(calc(var(--rx-lean) * -.2)); }
+  28% { transform: translateY(-2.4px) rotate(var(--rx-lean)); }
+  72% { transform: translateY(.3px) rotate(calc(var(--rx-lean) * -.18)); }
 }
 .chat-glass .compose-line {
   display: flex;
@@ -2752,23 +2762,19 @@ button.p1-nav-toggle:focus-visible {
     padding-bottom: 44px;
   }
   .broadcast-stage { grid-template-columns: minmax(0, 1fr); justify-items: center; }
-  .station-description { position: static; margin: 0; transform: translateY(55px); }
+  .station-description { position: static; margin: 0; transform: translateY(38px); }
   .station-column { align-items: center; text-align: center; }
   .chat-glass {
     justify-self: center;
+    margin-block-start: 4px;
     max-width: 390px;
     height: 510px;
     height: clamp(480px, 64svh, 540px);
   }
-  .chat-glass::before, .transport-live, .transport-pulse-heart .pulse-heart-pill {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    background: linear-gradient(150deg, #261626e8, #341527e6 58%, #201521f0);
-  }
 }
 
 @media (min-width: 821px) and (max-width: 1000px) {
-  .station-description { transform: translateY(22px); }
+  .station-description { transform: translateY(8px); }
 }
 
 /* Rockstar Sections */
@@ -3014,8 +3020,9 @@ button.p1-nav-toggle:focus-visible {
 .shelf-rows[data-animated] .shelf-window { overflow: hidden; }
 .shelf-rows[data-animated] .shelf-track { animation: covers-right 140s linear infinite; }
 .shelf-rows[data-animated] .shelf-window:nth-child(2) .shelf-track {
-  margin-left: calc(var(--cover-width) * -.5);
-  animation-duration: 150s;
+  animation-direction: reverse;
+  animation-duration: 185s;
+  animation-delay: -13s;
 }
 .shelf-group {
   list-style: none;
@@ -3088,7 +3095,6 @@ button.p1-nav-toggle:focus-visible {
 @media (max-width: 480px) {
   .player .transport { grid-template-columns: auto auto auto; justify-content: center; gap: 4px; }
   .transport-side { gap: 4px; }
-  .transport-live { min-height: 34px; padding: 7px 12px; font-size: 12px; gap: 6px; }
   .online-grid { gap: 18px 15px; }
   .online-copy { font-size: max(9.5px, 5.9cqi); }
   .store-grid { gap: 18px 15px; }

@@ -178,19 +178,19 @@ export const GameShelf = memo(function GameShelf({ lang }: { lang: Lang }) {
 
   useEffect(() => {
     if (!rows.current || !("IntersectionObserver" in window)) return;
-    const desktopMotion = window.matchMedia("(min-width: 861px) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
+    const motion = window.matchMedia("(prefers-reduced-motion: no-preference)");
     let visible = false;
-    const update = () => setAnimated(visible && desktopMotion.matches && !document.hidden);
+    const update = () => setAnimated(visible && motion.matches && !document.hidden);
     const observer = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
       update();
     });
     observer.observe(rows.current);
-    desktopMotion.addEventListener("change", update);
+    motion.addEventListener("change", update);
     document.addEventListener("visibilitychange", update);
     return () => {
       observer.disconnect();
-      desktopMotion.removeEventListener("change", update);
+      motion.removeEventListener("change", update);
       document.removeEventListener("visibilitychange", update);
     };
   }, []);

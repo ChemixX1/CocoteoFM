@@ -52,7 +52,12 @@ export async function GET() {
     ]);
     const nowPlaying = computeNowPlaying(tracks, schedule, Date.now());
     if (nowPlaying) {
-      return json({ ...nowPlaying, live });
+      return json({
+        ...nowPlaying,
+        title: nowPlaying.displaySong?.title ?? "",
+        artist: nowPlaying.displaySong?.artist ?? "",
+        live,
+      });
     }
     return json({
       mode: "sample",

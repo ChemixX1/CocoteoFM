@@ -230,7 +230,9 @@ const QuickReactionsBar = memo(function QuickReactionsBar({
           disabled={disabled}
           onClick={() => onReact(reaction.payload)}
         >
-          <ReactionSprites id={reaction.id} size={18} />
+          <span className={`quick-reaction-art rx-${reaction.id}`} aria-hidden="true">
+            <ReactionSprites id={reaction.id} size={18} />
+          </span>
         </button>
       ))}
     </div>

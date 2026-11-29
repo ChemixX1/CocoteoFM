@@ -32,6 +32,7 @@ export type StationTrackPreview = {
 };
 
 export type StationPlaylistNowPlaying = {
+  displaySong: { title: string; artist: string } | null;
   mode: "playlist";
   stream: string;
   trackId: string;
@@ -277,6 +278,10 @@ export function computeNowPlaying(
   }
 
   const current = toPreview(slots[currentIndex]);
+  // Each scheduled voice break follows a music block unless the library contains only speech.
+  const previous = slots[currentIndex - 1];
+  const song = current.kind === "music" ? current
+    : previous?.kind === "music" ? toPreview(previous) : null;
   const nextTrack =
     slots.length > 1
       ? toPreview(
@@ -289,6 +294,7 @@ export function computeNowPlaying(
 
   return {
     mode: "playlist",
+    displaySong: song ? { title: song.title, artist: song.artist } : null,
     stream: current.stream,
     trackId: current.trackId,
     kind: current.kind,
