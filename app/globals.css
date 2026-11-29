@@ -1311,14 +1311,17 @@ button.p1-nav-toggle:focus-visible {
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
 }
 .track-floating h2 {
+  min-height: 1.2em;
   font-size: clamp(20px, 2vw, 26px);
   font-weight: 740;
   letter-spacing: -0.03em;
   line-height: 1.2;
 }
 .track-floating p {
+  min-height: 1.35em;
   font-size: clamp(14.5px, 1.25vw, 16px);
   font-weight: 560;
+  line-height: 1.35;
   color: #dcdcdf;
 }
 .player-stage {

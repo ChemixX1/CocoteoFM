@@ -28,7 +28,7 @@ type NextTrackInfo = {
 };
 
 type StationState = {
-  mode: "stream" | "playlist" | "sample";
+  mode: "stream" | "playlist" | "idle";
   stream: string;
   trackId?: string;
   kind?: TrackKind;
@@ -44,8 +44,6 @@ type StationState = {
   live?: { id: string; title: string; artist: string } | null;
 };
 
-const sampleSource = "/audio/atardecer.mp3";
-
 function Player({
   onPlaying,
   lang,
@@ -59,31 +57,25 @@ function Player({
 }) {
   const t = translations[lang].player;
   const [station, setStation] = useState<StationState>({
-    mode: "sample",
+    mode: "idle",
     stream: "",
     artist: "",
     title: "",
     artwork: "",
   });
-  const [sampleSelected, setSampleSelected] = useState(false);
   const [wantsPlayback, setWantsPlayback] = useState(false);
-  const djPolled = useDjSession(wantsPlayback && !sampleSelected);
-  const activeDj = sampleSelected
-    ? null
-    : djPolled && djPolled.fetchedAt >= (station.fetchedAtMs ?? 0)
+  const djPolled = useDjSession(wantsPlayback);
+  const activeDj =
+    djPolled && djPolled.fetchedAt >= (station.fetchedAtMs ?? 0)
       ? djPolled.live
       : station.live ?? null;
   const djId = activeDj?.id ?? null;
-  const hasStation = Boolean(activeDj || station.stream);
-  const sample = sampleSelected || !hasStation;
-  const isPlaylist = !djId && !sample && station.mode === "playlist";
+  const isPlaylist = !djId && Boolean(station.stream) && station.mode === "playlist";
   const [regularPlaying, setPlaying] = useState(false),
     [waiting, setWaiting] = useState(false),
     [liked, setLiked] = useState(false),
     [likeCount, setLikeCount] = useState(1200),
-    [errorKey, setErrorKey] = useState<
-      "" | "sample" | "streamLost"
-    >("");
+    [errorKey, setErrorKey] = useState<"" | "streamLost">("");
   const likeTouched = useRef(false);
   const likeSyncLockUntil = useRef(0);
   const likeRequestSeq = useRef(0);
@@ -112,11 +104,10 @@ function Player({
   useEffect(() => {
     const el = audio.current;
     if (playbackIntent.current) return;
-    if (!sampleSelected && !station.fetchedAtMs) return;
-    const selectedSource = sample ? sampleSource : station.stream;
+    if (!station.fetchedAtMs) return;
     // Setting src a second time aborts play() when React renders a track switch.
-    if (el && !djId && selectedSource && el.getAttribute("src") !== selectedSource) el.src = selectedSource;
-  }, [sample, sampleSelected, station.stream, station.fetchedAtMs, djId]);
+    if (el && !djId && station.stream && el.getAttribute("src") !== station.stream) el.src = station.stream;
+  }, [station.stream, station.fetchedAtMs, djId]);
 
   const requestStation = useCallback(async (signal = AbortSignal.timeout?.(6500)): Promise<StationState | null> => {
     try {
@@ -125,11 +116,11 @@ function Player({
       const raw = (await r.json()) as Partial<StationState>;
       const stream = typeof raw.stream === "string" ? raw.stream : "";
       const mode: StationState["mode"] =
-        raw.mode === "playlist" || raw.mode === "stream" || raw.mode === "sample"
+        raw.mode === "playlist" || raw.mode === "stream" || raw.mode === "idle"
           ? raw.mode
           : stream
             ? "stream"
-            : "sample";
+            : "idle";
       const normalized: StationState = {
         mode,
         stream,
@@ -222,16 +213,18 @@ function Player({
       if (!playbackIntent.current || version !== playbackVersion.current) return;
       if (fresh?.live) {
         setStation(fresh);
-        setSampleSelected(false);
         return;
       }
       if (!fresh || !fresh.stream) {
-        setSampleSelected(true);
-        await playUrlAtOffset(sampleSource, null);
+        if (fresh) setStation(fresh);
+        switchingSource.current = false;
+        playbackIntent.current = false;
+        setWantsPlayback(false);
+        setWaiting(false);
+        setErrorKey("streamLost");
         return;
       }
       setStation(fresh);
-      setSampleSelected(false);
       const seek = fresh.mode === "playlist" ? (fresh.offsetSec ?? 0) : null;
       await playUrlAtOffset(fresh.stream, seek);
     } catch {
@@ -252,8 +245,8 @@ function Player({
       playbackVersion.current++;
       audio.current?.pause();
     }
-    else if (wasLive && wantsPlayback && !sampleSelected) void syncAndPlayLive();
-  }, [djId, wantsPlayback, sampleSelected, syncAndPlayLive]);
+    else if (wasLive && wantsPlayback) void syncAndPlayLive();
+  }, [djId, wantsPlayback, syncAndPlayLive]);
 
   const advancePlaylistTrack = useCallback(async () => {
     const current = stationRef.current;
@@ -380,9 +373,9 @@ function Player({
     if (audio.current) {
       audio.current.volume = volume / 100;
       audio.current.muted = muted;
-      audio.current.loop = sample;
+      audio.current.loop = false;
     }
-  }, [volume, muted, sample]);
+  }, [volume, muted]);
 
   useEffect(() => {
     playingRef.current = playing;
@@ -407,32 +400,21 @@ function Player({
     try {
       ensureAudioContext();
       // Unlock audio in the click handler, including when the station is still resolving.
-      if (djId || (!sampleSelected && !station.fetchedAtMs)) {
+      if (djId || !station.fetchedAtMs) {
         void context.current?.resume().catch(() => {});
       }
       if (djId) return;
 
-      if (!sampleSelected && !station.fetchedAtMs) {
+      if (!station.fetchedAtMs || !station.stream) {
         await syncAndPlayLive();
-        return;
-      }
-      if (sample) {
-        await playUrlAtOffset(sampleSource, null);
         return;
       }
 
       if (station.mode === "playlist") {
-        const elapsedSinceFetch =
-          station.fetchedAtMs
-            ? (Date.now() - station.fetchedAtMs) / 1000
-            : 999;
+        const elapsedSinceFetch = (Date.now() - station.fetchedAtMs) / 1000;
         const estimatedOffset = (station.offsetSec ?? 0) + elapsedSinceFetch;
         const dur = station.durationSec ?? 0;
-        if (
-          station.stream &&
-          dur > 2 &&
-          estimatedOffset < dur - 2
-        ) {
+        if (dur > 2 && estimatedOffset < dur - 2) {
           await playUrlAtOffset(station.stream, estimatedOffset);
           return;
         }
@@ -450,16 +432,17 @@ function Player({
     }
   }
 
-  const currentTitle = sample
-    ? t.sampleTitle
-    : activeDj?.title || station.title || t.defaultTitle;
-  const currentArtist = sample
-    ? t.sampleArtist
-    : activeDj?.artist || station.artist || t.defaultArtist;
-  const notificationTrackLine = `${currentTitle} · ${currentArtist}`;
-  const notificationSubtitle = sample
-    ? "Cocoteo FM"
-    : `🔴 ${t.liveBadge} · Cocoteo FM`;
+  const stationReady = Boolean(activeDj || station.fetchedAtMs);
+  const currentTitle = stationReady
+    ? activeDj?.title || station.title || t.defaultTitle
+    : "";
+  const currentArtist = stationReady
+    ? activeDj?.artist || station.artist || t.defaultArtist
+    : "";
+  const mediaTitle = currentTitle || t.defaultTitle;
+  const mediaArtist = currentArtist || t.defaultArtist;
+  const notificationTrackLine = `${mediaTitle} · ${mediaArtist}`;
+  const notificationSubtitle = `🔴 ${t.liveBadge} · Cocoteo FM`;
 
   useMediaSession({
     active: wantsPlayback,
@@ -475,44 +458,13 @@ function Player({
     },
   });
 
-  const action = wantsPlayback
-    ? t.pause
-    : sample
-      ? t.listenSample
-      : t.listenLive;
+  const action = wantsPlayback ? t.pause : t.listenLive;
 
-  const coverSrc = (!sample && !djId && station.artwork) || "/art/station-cover.webp";
-  const errorMessage =
-    errorKey === "sample"
-        ? t.sampleError
-        : errorKey === "streamLost"
-          ? t.streamLostError
-          : "";
+  const coverSrc = (!djId && station.artwork) || "/art/station-cover.webp";
+  const errorMessage = errorKey === "streamLost" ? t.streamLostError : "";
 
-  const liveAriaLabel = hasStation
-    ? sample
-      ? t.switchToLive
-      : t.switchToSample
-    : t.liveBroadcast;
-
-  const handleToggleLive = () => {
-    if (hasStation) {
-      const wasPlaying = Boolean(audio.current && !audio.current.paused);
-      const nextSample = !sample;
-      playbackVersion.current++;
-      playbackIntent.current = !nextSample && wasPlaying;
-      setWantsPlayback(playbackIntent.current);
-      switchingSource.current = playbackIntent.current;
-      audio.current?.pause();
-      setErrorKey("");
-      setWaiting(false);
-      setSampleSelected(nextSample);
-      if (!nextSample && wasPlaying && !activeDj) {
-        void syncAndPlayLive();
-      }
-    } else if (audio.current) {
-      audio.current.currentTime = 0;
-    }
+  const handleLiveClick = () => {
+    if (!playbackIntent.current) void toggle();
   };
 
   const handleLikeChange = (nextLiked: boolean, nextCount: number) => {
@@ -595,9 +547,9 @@ function Player({
           <button
             type="button"
             className="transport-live"
-            aria-label={liveAriaLabel}
-            title={liveAriaLabel}
-            onClick={handleToggleLive}
+            aria-label={t.liveBroadcast}
+            title={t.liveBroadcast}
+            onClick={handleLiveClick}
           >
             <span className="live-dot" aria-hidden="true" />
             <span>{t.liveBadge}</span>
@@ -706,7 +658,7 @@ function Player({
           const el = audio.current;
           if (!el) return;
           const current = stationRef.current;
-          const warmOffset = !playbackIntent.current && !sample && current.mode === "playlist" &&
+          const warmOffset = !playbackIntent.current && current.mode === "playlist" &&
             current.stream === el.getAttribute("src") && current.fetchedAtMs
             ? (current.offsetSec ?? 0) + (Date.now() - current.fetchedAtMs) / 1000
             : null;
@@ -777,7 +729,7 @@ function Player({
           setWaiting(false);
           playbackIntent.current = false;
           setWantsPlayback(false);
-          setErrorKey(sample ? "sample" : "streamLost");
+          setErrorKey("streamLost");
         }}
       />
     </section>

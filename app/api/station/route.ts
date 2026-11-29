@@ -60,7 +60,7 @@ export async function GET() {
       });
     }
     return json({
-      mode: "sample",
+      mode: "idle",
       stream: "",
       title: "",
       artist: "",
@@ -73,7 +73,7 @@ export async function GET() {
 
   const live = await livePromise;
   return json({
-    mode: "sample",
+    mode: "idle",
     stream: "",
     title: "",
     artist: "",
