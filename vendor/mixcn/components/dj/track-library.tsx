@@ -404,11 +404,30 @@ export function TrackLibrary({ engine, autoDj, className }: TrackLibraryProps) {
       locucion: available("locucion").length,
     }))
 
-    autoDj.setProvider(async ({ kind, excludeIds, signal }) => {
+    autoDj.setProvider(async ({ kind, excludeIds, maxDurationSec, signal }) => {
       const all = available(kind)
       const filtered = all.filter(row => !excludeIds.includes(row.id))
       const remaining = filtered.length > 0 ? filtered : all
       const history = played[kind]
+      const rankForContinuity = (row: LibraryRow) => {
+        const liveTrack = engine.decks.A.track
+        if (kind !== "music" || !liveTrack) return 0
+        const cached = decodedRef.current.get(row.id)
+        const candKey = cached?.key ?? row.key
+        const candBpm = cached?.bpm ?? row.bpm
+        let score = 0
+        if (candKey && liveTrack.key && keysCompatible(candKey, liveTrack.key)) {
+          score += 2
+        }
+        const refBpm = liveTrack.grid?.bpm ?? liveTrack.bpm
+        if (candBpm && refBpm) {
+          let ratio = candBpm / refBpm
+          while (ratio > 1.5) ratio /= 2
+          while (ratio < 0.66) ratio *= 2
+          if (Math.abs(ratio - 1) <= 0.1) score += 1
+        }
+        return score
+      }
       // Try every unplayed track before falling back to a completed round.
       // Decode errors are retried later, and aborted preloads never count as plays.
       for (const unplayed of [true, false]) {
@@ -416,6 +435,14 @@ export function TrackLibrary({ engine, autoDj, className }: TrackLibraryProps) {
         for (let i = choices.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1))
           ;[choices[i], choices[j]] = [choices[j], choices[i]]
+        }
+        if (typeof maxDurationSec === "number" && choices.length > 1) {
+          const shortPicks = choices.filter(row => row.duration <= maxDurationSec)
+          const longPicks = choices.filter(row => row.duration > maxDurationSec)
+          choices.splice(0, choices.length, ...shortPicks, ...longPicks)
+        } else if (kind === "music" && choices.length > 1 && engine.decks.A.track) {
+          const head = choices.slice(0, 6).sort((a, b) => rankForContinuity(b) - rankForContinuity(a))
+          choices.splice(0, head.length, ...head)
         }
         const lastIndex = choices.findIndex(row => row.id === lastPlayed[kind])
         if (lastIndex >= 0) choices.push(...choices.splice(lastIndex, 1))
@@ -443,7 +470,7 @@ export function TrackLibrary({ engine, autoDj, className }: TrackLibraryProps) {
       autoDj.setProvider(null)
       autoDj.setCountsProvider(null)
     }
-  }, [autoDj, materialize])
+  }, [autoDj, engine, materialize])
 
   React.useEffect(() => {
     autoDj?.notifyLibraryReady(catalog.length > 0)

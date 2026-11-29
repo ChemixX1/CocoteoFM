@@ -150,7 +150,7 @@ export default function DjConsole({
       <iframe
         ref={frame}
         onLoad={sync}
-        src="/mixcn/index.html?v=12"
+        src="/mixcn/index.html?v=13"
         title="MixCN · Mesa de mezclas"
         allow="autoplay; fullscreen"
         allowFullScreen

@@ -41,6 +41,7 @@ type StationState = {
   endsAtMs?: number;
   fetchedAtMs?: number;
   next?: NextTrackInfo | null;
+  intro?: NextTrackInfo | null;
   live?: { id: string; title: string; artist: string } | null;
 };
 
@@ -71,7 +72,9 @@ function Player({
       : station.live ?? null;
   const djId = activeDj?.id ?? null;
   const isPlaylist = !djId && Boolean(station.stream) && station.mode === "playlist";
-  const [regularPlaying, setPlaying] = useState(false),
+  const [mainPlaying, setPlaying] = useState(false),
+    [introPlaying, setIntroPlaying] = useState(false),
+    [djMixScale, setDjMixScale] = useState(1),
     [waiting, setWaiting] = useState(false),
     [liked, setLiked] = useState(false),
     [likeCount, setLikeCount] = useState(1200),
@@ -82,14 +85,26 @@ function Player({
   const [volume, setVolume] = useState(75),
     [muted, setMuted] = useState(false);
   const audio = useRef<HTMLAudioElement>(null),
+    introAudio = useRef<HTMLAudioElement>(null),
     playingRef = useRef(false),
     stationRef = useRef<StationState>(station),
     pendingSeekSec = useRef<number | null>(null),
     consecutiveTrackErrors = useRef<number>(0);
   const context = useRef<AudioContext | null>(null),
-    analyser = useRef<AnalyserNode | null>(null);
-  const djPlaying = useDjAudio(wantsPlayback ? djId : null, context, analyser, muted ? 0 : volume / 100);
-  const playing = djId ? djPlaying : regularPlaying;
+    analyser = useRef<AnalyserNode | null>(null),
+    liveMixGain = useRef<GainNode | null>(null),
+    introMixGain = useRef<GainNode | null>(null),
+    introActiveRef = useRef(false),
+    introRafRef = useRef<number>(0);
+  const userGain = muted ? 0 : volume / 100;
+  const djPlaying = useDjAudio(
+    wantsPlayback ? djId : null,
+    context,
+    analyser,
+    userGain * djMixScale,
+  );
+  const regularPlaying = mainPlaying || introPlaying;
+  const playing = djId ? djPlaying || introPlaying : regularPlaying;
   const { canvas, rotor } = usePlayerVisuals(playing, analyser);
   const playbackIntent = useRef(false);
   const playbackVersion = useRef(0);
@@ -108,6 +123,15 @@ function Player({
     // Setting src a second time aborts play() when React renders a track switch.
     if (el && !djId && station.stream && el.getAttribute("src") !== station.stream) el.src = station.stream;
   }, [station.stream, station.fetchedAtMs, djId]);
+
+  useEffect(() => {
+    const introEl = introAudio.current;
+    const introSrc = station.intro?.stream ?? "";
+    if (!introEl || introActiveRef.current || !introSrc) return;
+    if (introEl.getAttribute("src") !== introSrc) {
+      introEl.src = introSrc;
+    }
+  }, [station.intro?.stream]);
 
   const requestStation = useCallback(async (signal = AbortSignal.timeout?.(6500)): Promise<StationState | null> => {
     try {
@@ -136,6 +160,7 @@ function Player({
           typeof raw.remainingSec === "number" ? raw.remainingSec : undefined,
         endsAtMs: typeof raw.endsAtMs === "number" ? raw.endsAtMs : undefined,
         next: raw.next ?? null,
+        intro: raw.intro ?? null,
         live: raw.live && typeof raw.live.id === "string"
           ? {
               id: raw.live.id,
@@ -162,6 +187,7 @@ function Player({
 
   const ensureAudioContext = useCallback(() => {
     const el = audio.current;
+    const introEl = introAudio.current;
     if (!el) return;
     if (!context.current && window.AudioContext) {
       const ac = new AudioContext();
@@ -169,10 +195,181 @@ function Player({
       const meter = ac.createAnalyser();
       meter.fftSize = 2048;
       meter.smoothingTimeConstant = 0.72;
-      ac.createMediaElementSource(el).connect(meter);
+
+      const liveGain = ac.createGain();
+      liveGain.gain.value = 1;
+      ac.createMediaElementSource(el).connect(liveGain);
+      liveGain.connect(meter);
+      liveMixGain.current = liveGain;
+
+      if (introEl) {
+        const iGain = ac.createGain();
+        iGain.gain.value = 0;
+        ac.createMediaElementSource(introEl).connect(iGain);
+        iGain.connect(meter);
+        introMixGain.current = iGain;
+      }
+
       meter.connect(ac.destination);
       analyser.current = meter;
     }
+  }, []);
+
+  const stopIntroCrossfade = useCallback((restoreLiveInstant = true) => {
+    if (introRafRef.current) {
+      cancelAnimationFrame(introRafRef.current);
+      introRafRef.current = 0;
+    }
+    introActiveRef.current = false;
+    setIntroPlaying(false);
+    const introEl = introAudio.current;
+    if (introEl && !introEl.paused) {
+      introEl.pause();
+    }
+    if (introEl) {
+      try {
+        introEl.currentTime = 0;
+      } catch {
+        /* ignore if metadata not loaded */
+      }
+    }
+    const ctx = context.current;
+    if (ctx && introMixGain.current) {
+      introMixGain.current.gain.cancelScheduledValues(ctx.currentTime);
+      introMixGain.current.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
+    }
+    if (restoreLiveInstant) {
+      if (ctx && liveMixGain.current) {
+        liveMixGain.current.gain.cancelScheduledValues(ctx.currentTime);
+        liveMixGain.current.gain.setTargetAtTime(1, ctx.currentTime, 0.08);
+      }
+      setDjMixScale(1);
+    }
+  }, []);
+
+  const finishIntroCrossfade = useCallback(() => {
+    if (introRafRef.current) {
+      cancelAnimationFrame(introRafRef.current);
+      introRafRef.current = 0;
+    }
+    introActiveRef.current = false;
+    setIntroPlaying(false);
+    const ctx = context.current;
+    if (ctx) {
+      liveMixGain.current?.gain.cancelScheduledValues(ctx.currentTime);
+      liveMixGain.current?.gain.setTargetAtTime(1, ctx.currentTime, 0.14);
+      introMixGain.current?.gain.cancelScheduledValues(ctx.currentTime);
+      introMixGain.current?.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
+    }
+    setDjMixScale(1);
+  }, []);
+
+  const startIntroOverlay = useCallback(
+    async (intro: NextTrackInfo, mode: "music" | "dj") => {
+      const introEl = introAudio.current;
+      const ctx = context.current;
+      if (!introEl || !intro.stream) return false;
+
+      if (introRafRef.current) {
+        cancelAnimationFrame(introRafRef.current);
+        introRafRef.current = 0;
+      }
+
+      if (introEl.getAttribute("src") !== intro.stream || introEl.error) {
+        introEl.src = intro.stream;
+        introEl.load();
+      } else {
+        try {
+          introEl.currentTime = 0;
+        } catch {
+          /* ignore */
+        }
+      }
+
+      introActiveRef.current = true;
+      if (ctx) {
+        const now = ctx.currentTime;
+        introMixGain.current?.gain.cancelScheduledValues(now);
+        introMixGain.current?.gain.setValueAtTime(0.01, now);
+        introMixGain.current?.gain.linearRampToValueAtTime(1, now + 0.04);
+        if (mode === "music" && liveMixGain.current) {
+          liveMixGain.current.gain.cancelScheduledValues(now);
+          liveMixGain.current.gain.setValueAtTime(0.001, now);
+        }
+      }
+      if (mode === "dj") {
+        setDjMixScale(0.04);
+      }
+
+      try {
+        await introEl.play();
+      } catch {
+        stopIntroCrossfade(true);
+        return false;
+      }
+
+      const fallbackDur = Math.max(2, intro.durationSec || 4);
+      let lastDjScale = mode === "dj" ? 0.04 : 1;
+
+      const step = () => {
+        if (!introActiveRef.current || !playbackIntent.current) return;
+        const dur =
+          Number.isFinite(introEl.duration) && introEl.duration > 0.8
+            ? introEl.duration
+            : fallbackDur;
+        const pos = Math.max(0, introEl.currentTime);
+        const fadeWindow = Math.min(1.75, Math.max(0.95, dur * 0.42));
+        const fadeStart = Math.max(0.35, dur - fadeWindow);
+
+        let targetLiveGain: number;
+        let targetIntroGain = 1;
+        if (pos < fadeStart) {
+          // Subtle warm live bed (up to 9%) beneath the greeting voiceover
+          targetLiveGain = Math.min(0.09, (pos / fadeStart) * 0.09);
+        } else {
+          const p = Math.min(1, Math.max(0, (pos - fadeStart) / fadeWindow));
+          const smooth = p * p * (3 - 2 * p);
+          targetLiveGain = 0.09 + 0.91 * smooth;
+          if (p > 0.72) {
+            targetIntroGain = Math.cos(((p - 0.72) / 0.28) * (Math.PI / 2));
+          }
+        }
+
+        const ac = context.current;
+        if (ac) {
+          if (mode === "music" && liveMixGain.current) {
+            liveMixGain.current.gain.setTargetAtTime(targetLiveGain, ac.currentTime, 0.035);
+          }
+          if (introMixGain.current) {
+            introMixGain.current.gain.setTargetAtTime(targetIntroGain, ac.currentTime, 0.03);
+          }
+        }
+        if (mode === "dj" && Math.abs(targetLiveGain - lastDjScale) >= 0.025) {
+          lastDjScale = targetLiveGain;
+          setDjMixScale(targetLiveGain);
+        }
+
+        if (introEl.ended || pos >= dur - 0.04) {
+          finishIntroCrossfade();
+          return;
+        }
+        introRafRef.current = requestAnimationFrame(step);
+      };
+
+      introRafRef.current = requestAnimationFrame(step);
+      return true;
+    },
+    [finishIntroCrossfade, stopIntroCrossfade],
+  );
+
+  const applySoftLiveFadeIn = useCallback((durationSec = 0.45) => {
+    const ctx = context.current;
+    const gain = liveMixGain.current;
+    if (!ctx || !gain || introActiveRef.current) return;
+    const now = ctx.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.linearRampToValueAtTime(1, now + durationSec);
   }, []);
 
   const playUrlAtOffset = useCallback(
@@ -204,39 +401,112 @@ function Player({
     [ensureAudioContext],
   );
 
-  const syncAndPlayLive = useCallback(async () => {
-    setErrorKey("");
-    setWaiting(true);
-    const version = playbackVersion.current;
-    try {
-      const fresh = await fetchStation();
-      if (!playbackIntent.current || version !== playbackVersion.current) return;
-      if (fresh?.live) {
+  const syncAndPlayLive = useCallback(
+    async (withIntro = false) => {
+      setErrorKey("");
+      setWaiting(true);
+      const version = playbackVersion.current;
+      try {
+        const fresh = await fetchStation();
+        if (!playbackIntent.current || version !== playbackVersion.current) return;
+        const intro = withIntro
+          ? (fresh?.intro ?? stationRef.current.intro ?? null)
+          : null;
+
+        if (fresh?.live) {
+          setStation(fresh);
+          if (intro?.stream) {
+            ensureAudioContext();
+            void context.current?.resume().catch(() => {});
+            await startIntroOverlay(intro, "dj");
+          } else {
+            setDjMixScale(1);
+          }
+          return;
+        }
+        if (!fresh || !fresh.stream) {
+          stopIntroCrossfade(true);
+          if (fresh) setStation(fresh);
+          switchingSource.current = false;
+          playbackIntent.current = false;
+          setWantsPlayback(false);
+          setWaiting(false);
+          setErrorKey("streamLost");
+          return;
+        }
         setStation(fresh);
-        return;
-      }
-      if (!fresh || !fresh.stream) {
-        if (fresh) setStation(fresh);
+
+        // If the 24/7 playlist is currently on a scheduled voice break that is
+        // about to end while our 4-5s intro plays, crossfade straight into the next song
+        // so two announcers never talk over each other.
+        if (
+          intro?.stream &&
+          fresh.mode === "playlist" &&
+          fresh.kind === "locucion"
+        ) {
+          const introDur = Math.max(2, intro.durationSec || 4);
+          if (
+            (fresh.remainingSec ?? 0) <= introDur + 1.5 &&
+            fresh.next?.stream &&
+            fresh.next.kind === "music"
+          ) {
+            const upcoming = fresh.next;
+            setStation((prev) => ({
+              ...prev,
+              stream: upcoming.stream,
+              trackId: upcoming.trackId,
+              kind: upcoming.kind,
+              title: upcoming.title,
+              artist: upcoming.artist,
+              artwork: upcoming.artwork || prev.artwork,
+              durationSec: upcoming.durationSec,
+              offsetSec: 0,
+              remainingSec: upcoming.durationSec,
+              endsAtMs: Date.now() + upcoming.durationSec * 1000,
+              next: null,
+              fetchedAtMs: Date.now(),
+            }));
+            ensureAudioContext();
+            void startIntroOverlay(intro, "music");
+            await playUrlAtOffset(upcoming.stream, 0);
+            return;
+          }
+          stopIntroCrossfade(true);
+          applySoftLiveFadeIn(0.5);
+          await playUrlAtOffset(fresh.stream, fresh.offsetSec ?? 0);
+          return;
+        }
+
+        const seek = fresh.mode === "playlist" ? (fresh.offsetSec ?? 0) : null;
+        if (intro?.stream) {
+          ensureAudioContext();
+          void startIntroOverlay(intro, "music");
+          await playUrlAtOffset(fresh.stream, seek);
+        } else {
+          stopIntroCrossfade(true);
+          applySoftLiveFadeIn(0.45);
+          await playUrlAtOffset(fresh.stream, seek);
+        }
+      } catch {
         switchingSource.current = false;
-        playbackIntent.current = false;
-        setWantsPlayback(false);
-        setWaiting(false);
-        setErrorKey("streamLost");
-        return;
+        stopIntroCrossfade(true);
+        if (version === playbackVersion.current) {
+          playbackIntent.current = false;
+          setWantsPlayback(false);
+          setWaiting(false);
+          setErrorKey("streamLost");
+        }
       }
-      setStation(fresh);
-      const seek = fresh.mode === "playlist" ? (fresh.offsetSec ?? 0) : null;
-      await playUrlAtOffset(fresh.stream, seek);
-    } catch {
-      switchingSource.current = false;
-      if (version === playbackVersion.current) {
-        playbackIntent.current = false;
-        setWantsPlayback(false);
-        setWaiting(false);
-        setErrorKey("streamLost");
-      }
-    }
-  }, [fetchStation, playUrlAtOffset]);
+    },
+    [
+      applySoftLiveFadeIn,
+      ensureAudioContext,
+      fetchStation,
+      playUrlAtOffset,
+      startIntroOverlay,
+      stopIntroCrossfade,
+    ],
+  );
 
   useEffect(() => {
     const wasLive = previousDj.current;
@@ -244,9 +514,11 @@ function Player({
     if (djId) {
       playbackVersion.current++;
       audio.current?.pause();
+    } else if (wasLive && wantsPlayback) {
+      stopIntroCrossfade(true);
+      void syncAndPlayLive(false);
     }
-    else if (wasLive && wantsPlayback) void syncAndPlayLive();
-  }, [djId, wantsPlayback, syncAndPlayLive]);
+  }, [djId, wantsPlayback, stopIntroCrossfade, syncAndPlayLive]);
 
   const advancePlaylistTrack = useCallback(async () => {
     const current = stationRef.current;
@@ -270,10 +542,12 @@ function Player({
         remainingSec: immediateNext.durationSec,
         endsAtMs: Date.now() + immediateNext.durationSec * 1000,
         next: null,
+        intro: current.intro ?? null,
         fetchedAtMs: Date.now(),
       };
       setStation(nextState);
       try {
+        if (!introActiveRef.current) applySoftLiveFadeIn(0.18);
         await playUrlAtOffset(immediateNext.stream, 0);
         // Refresh in background to populate the following `next` track without interrupting playback
         const populateNext = (attempt = 0) => {
@@ -297,8 +571,8 @@ function Player({
       }
     }
 
-    if (version === playbackVersion.current && playbackIntent.current) await syncAndPlayLive();
-  }, [fetchStation, playUrlAtOffset, syncAndPlayLive]);
+    if (version === playbackVersion.current && playbackIntent.current) await syncAndPlayLive(false);
+  }, [applySoftLiveFadeIn, fetchStation, playUrlAtOffset, syncAndPlayLive]);
 
   useEffect(() => {
     let active = true;
@@ -320,9 +594,16 @@ function Player({
           prev.stream
         ) {
           if (prev.trackId === info.trackId) {
-            return { ...prev, next: info.next ?? prev.next, live: info.live ?? null };
+            return {
+              ...prev,
+              next: info.next ?? prev.next,
+              intro: info.intro ?? prev.intro,
+              live: info.live ?? null,
+            };
           }
-          return prev.live === (info.live ?? null) ? prev : { ...prev, live: info.live ?? null };
+          return prev.live === (info.live ?? null) && prev.intro === (info.intro ?? prev.intro)
+            ? prev
+            : { ...prev, intro: info.intro ?? prev.intro, live: info.live ?? null };
         }
         return info;
       });
@@ -345,9 +626,11 @@ function Player({
     return () => {
       active = false;
       cancelAnimationFrame(raf);
+      if (introRafRef.current) cancelAnimationFrame(introRafRef.current);
       stopPolling();
       stationRequest.current = null;
       playbackIntent.current = false;
+      introActiveRef.current = false;
       playbackVersion.current++;
       void context.current?.close();
     };
@@ -375,6 +658,10 @@ function Player({
       audio.current.muted = muted;
       audio.current.loop = false;
     }
+    if (introAudio.current) {
+      introAudio.current.volume = volume / 100;
+      introAudio.current.muted = muted;
+    }
   }, [volume, muted]);
 
   useEffect(() => {
@@ -388,6 +675,7 @@ function Player({
     const version = ++playbackVersion.current;
     if (playbackIntent.current) {
       playbackIntent.current = false;
+      stopIntroCrossfade(true);
       setWantsPlayback(false);
       setWaiting(false);
       el.pause();
@@ -403,28 +691,56 @@ function Player({
       if (djId || !station.fetchedAtMs) {
         void context.current?.resume().catch(() => {});
       }
-      if (djId) return;
-
-      if (!station.fetchedAtMs || !station.stream) {
-        await syncAndPlayLive();
+      if (djId) {
+        const intro = station.intro ?? stationRef.current.intro ?? null;
+        if (intro?.stream) {
+          void startIntroOverlay(intro, "dj");
+        } else {
+          setDjMixScale(1);
+        }
         return;
       }
+
+      if (!station.fetchedAtMs || !station.stream) {
+        await syncAndPlayLive(true);
+        return;
+      }
+
+      const intro = station.intro ?? null;
 
       if (station.mode === "playlist") {
         const elapsedSinceFetch = (Date.now() - station.fetchedAtMs) / 1000;
         const estimatedOffset = (station.offsetSec ?? 0) + elapsedSinceFetch;
         const dur = station.durationSec ?? 0;
-        if (dur > 2 && estimatedOffset < dur - 2) {
+        const introDur = intro?.stream ? Math.max(2, intro.durationSec || 4) : 0;
+        const safeRemaining = dur - estimatedOffset;
+        if (
+          dur > 2 &&
+          safeRemaining > Math.max(2, introDur > 0 && station.kind === "locucion" ? introDur + 1.5 : 2.5)
+        ) {
+          if (intro?.stream && station.kind !== "locucion") {
+            void startIntroOverlay(intro, "music");
+          } else {
+            stopIntroCrossfade(true);
+            applySoftLiveFadeIn(0.45);
+          }
           await playUrlAtOffset(station.stream, estimatedOffset);
           return;
         }
-        await syncAndPlayLive();
+        await syncAndPlayLive(true);
         return;
       }
 
+      if (intro?.stream) {
+        void startIntroOverlay(intro, "music");
+      } else {
+        stopIntroCrossfade(true);
+        applySoftLiveFadeIn(0.45);
+      }
       await playUrlAtOffset(station.stream, null);
     } catch {
       switchingSource.current = false;
+      stopIntroCrossfade(true);
       if (version !== playbackVersion.current) return;
       playbackIntent.current = false;
       setWantsPlayback(false);
@@ -499,7 +815,7 @@ function Player({
       .catch(() => {});
   };
 
-  const isBusy = djId ? wantsPlayback && !djPlaying : waiting;
+  const isBusy = djId ? wantsPlayback && !djPlaying && !introPlaying : waiting && !introPlaying;
 
   return (
     <section
@@ -687,7 +1003,7 @@ function Player({
         }}
         onWaiting={() => {
           setPlaying(false);
-          setWaiting(true);
+          if (!introActiveRef.current) setWaiting(true);
         }}
         onPause={(e) => {
           const el = e.currentTarget;
@@ -700,8 +1016,8 @@ function Player({
             return;
           }
           setPlaying(false);
-          setWaiting(false);
-          if (!switchingSource.current && !reachedEnd && !djId && playbackIntent.current) {
+          if (!introActiveRef.current) setWaiting(false);
+          if (!switchingSource.current && !introActiveRef.current && !reachedEnd && !djId && playbackIntent.current) {
             playbackIntent.current = false;
             setWantsPlayback(false);
           }
@@ -730,6 +1046,27 @@ function Player({
           playbackIntent.current = false;
           setWantsPlayback(false);
           setErrorKey("streamLost");
+        }}
+      />
+      <audio
+        ref={introAudio}
+        preload="auto"
+        crossOrigin="anonymous"
+        onPlaying={() => {
+          if (!playbackIntent.current) return;
+          setIntroPlaying(true);
+          setWaiting(false);
+          setErrorKey("");
+        }}
+        onEnded={() => {
+          if (introActiveRef.current) {
+            finishIntroCrossfade();
+          }
+        }}
+        onError={() => {
+          if (introActiveRef.current) {
+            stopIntroCrossfade(true);
+          }
         }}
       />
     </section>

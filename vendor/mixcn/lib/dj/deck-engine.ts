@@ -705,6 +705,25 @@ export class DeckEngine {
     this.emit()
   }
 
+  /**
+   * Populates structural cue markers (Entry, Groove, Center, Mix-Out) when a track
+   * has no manual hot cues yet, lighting up the deck pads for Auto-DJ & live takeover.
+   */
+  setAutoHotCues(entryPoint: number, markers: (number | null)[]) {
+    if (!this.track) return
+    this.cuePoint = Math.min(Math.max(0, entryPoint), this.duration)
+    if (this.hotCues.some((c) => c !== null)) {
+      this.emit()
+      return
+    }
+    this.hotCues = Array.from({ length: HOT_CUE_COUNT }, (_, i) => {
+      const raw = markers[i]
+      if (raw === null || raw === undefined || !Number.isFinite(raw)) return null
+      return this.quantizeToBeat(Math.min(Math.max(0, raw), Math.max(0, this.duration - 0.1)))
+    })
+    this.emit()
+  }
+
   // ----- loops -----
 
   /**

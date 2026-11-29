@@ -1,10 +1,31 @@
 "use client"
 
 import * as React from "react"
-import { Circle, Disc3, Mic, Radio, SkipForward, Square } from "lucide-react"
+import {
+  Activity,
+  Circle,
+  Disc3,
+  Mic,
+  Radio,
+  RotateCcw,
+  SkipForward,
+  SlidersHorizontal,
+  Square,
+} from "lucide-react"
 import { toast } from "sonner"
 
+import { Badge } from "@/vendor/mixcn/components/ui/badge"
 import { Button } from "@/vendor/mixcn/components/ui/button"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/vendor/mixcn/components/ui/dialog"
 import {
   Select,
   SelectContent,
@@ -12,12 +33,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/vendor/mixcn/components/ui/select"
+import { Separator } from "@/vendor/mixcn/components/ui/separator"
+import { Slider } from "@/vendor/mixcn/components/ui/slider"
 import { Toaster } from "@/vendor/mixcn/components/ui/sonner"
+import { Switch } from "@/vendor/mixcn/components/ui/switch"
 import { Deck } from "@/vendor/mixcn/components/dj/deck"
 import { Mixer } from "@/vendor/mixcn/components/dj/mixer"
 import { TrackLibrary } from "@/vendor/mixcn/components/dj/track-library"
 import { getEngine, type AudioEngine } from "@/vendor/mixcn/lib/dj/audio-engine"
 import { AutoDj } from "@/vendor/mixcn/lib/dj/auto-dj"
+import { formatDuration } from "@/vendor/mixcn/lib/dj/format"
 import type { DeckId } from "@/vendor/mixcn/lib/dj/types"
 import { computeAutoGain } from "@/vendor/mixcn/lib/dj/autogain"
 import { analyzeBeatGrid } from "@/vendor/mixcn/lib/dj/beatgrid"
@@ -308,7 +333,7 @@ function AutoDjControls({ autoDj }: { autoDj: AutoDj }) {
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          {[4, 8, 16].map((b) => {
+          {[4, 8, 12, 16].map((b) => {
             const label = formatBarsLabel(b)
             return (
               <SelectItem key={b} value={label}>
@@ -318,6 +343,8 @@ function AutoDjControls({ autoDj }: { autoDj: AutoDj }) {
           })}
         </SelectContent>
       </Select>
+
+      <AutoDjParamsDialog autoDj={autoDj} />
 
       {autoDj.active && (
         <Button
@@ -336,6 +363,295 @@ function AutoDjControls({ autoDj }: { autoDj: AutoDj }) {
       )}
 
     </div>
+  )
+}
+
+function scalarValue(val: number | readonly number[]): number {
+  return Array.isArray(val) ? (val[0] ?? 0) : (val as number)
+}
+
+function AutoDjParamsDialog({ autoDj }: { autoDj: AutoDj }) {
+  const [open, setOpen] = React.useState(false)
+  const [, forceTick] = React.useState(0)
+
+  React.useEffect(() => {
+    if (!open) return
+    const id = window.setInterval(() => {
+      forceTick((n) => (n + 1) % 1000)
+    }, 250)
+    return () => window.clearInterval(id)
+  }, [open])
+
+  const liveEnergyLabel =
+    autoDj.liveEnergyDb <= -80 ? "—" : `${autoDj.liveEnergyDb.toFixed(1)} dB`
+  const mixOutLabel =
+    autoDj.effectiveMixOutSec > 0 ? formatDuration(autoDj.effectiveMixOutSec) : "—"
+  const centerSecLabel =
+    autoDj.plannedCenterSec !== null ? formatDuration(autoDj.plannedCenterSec) : "—"
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label="Parámetros avanzados de Auto-DJ"
+            title="Configurar pre-entradas, locución de centro, detector de silencios y máster"
+            className={`gap-1.5 px-2.5 text-xs ${MOBILE_PILL_BUTTON}`}
+          />
+        }
+      >
+        <SlidersHorizontal className="size-3.5 max-sm:size-4" />
+        <span>Parámetros</span>
+      </DialogTrigger>
+
+      <DialogContent className="max-h-[86svh] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <SlidersHorizontal className="size-4 text-primary" />
+            Parámetros de Auto-DJ
+          </DialogTitle>
+          <DialogDescription>
+            Ajusta cómo mezcla en vivo, dispara locuciones de centro y detecta silencios o rellenos sin detener la música.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-[11px]">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <Activity className="size-3.5 text-emerald-500" />
+            Nivel relativo:{" "}
+            <strong className="font-mono tabular-nums">{liveEnergyLabel}</strong>
+          </span>
+          <div className="flex items-center gap-1.5">
+            <Badge variant="outline" className="font-mono text-[10px] tabular-nums">
+              Salida {mixOutLabel}
+            </Badge>
+            {autoDj.centerLocucion && (
+              <Badge variant="secondary" className="font-mono text-[10px] tabular-nums">
+                Centro {centerSecLabel}
+              </Badge>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-3.5 py-1">
+          {/* 1. Entradas anticipadas */}
+          <div className="flex flex-col gap-2.5">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Entradas y Mezcla
+            </span>
+            <label className="flex items-center justify-between gap-3 text-xs">
+              <span className="flex flex-col gap-0.5">
+                <span className="font-medium">Pre-entrada rítmica en Plato B</span>
+                <span className="text-[11px] text-muted-foreground">
+                  Asoma el beat filtrado 2 compases antes del cruce principal.
+                </span>
+              </span>
+              <Switch
+                checked={autoDj.earlyTease}
+                onCheckedChange={(checked) => autoDj.updateParams({ earlyTease: checked })}
+              />
+            </label>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span>Adelanto antes del cierre</span>
+                <span className="font-mono text-muted-foreground tabular-nums">
+                  {autoDj.earlyEntrySec.toFixed(1)} s
+                </span>
+              </div>
+              <Slider
+                min={0}
+                max={14}
+                step={0.5}
+                value={[autoDj.earlyEntrySec]}
+                onValueChange={(v) => autoDj.updateParams({ earlyEntrySec: scalarValue(v) })}
+              />
+            </div>
+          </div>
+
+          <Separator />
+
+          {/* 2. Locuciones de centro e intro */}
+          <div className="flex flex-col gap-2.5">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Locuciones Radiales
+            </span>
+            <label className="flex items-center justify-between gap-3 text-xs">
+              <span className="flex flex-col gap-0.5">
+                <span className="font-medium">Pisador sobre intro (sin parar música)</span>
+                <span className="text-[11px] text-muted-foreground">
+                  Monta las locuciones programadas sobre la entrada de la canción.
+                </span>
+              </span>
+              <Switch
+                checked={autoDj.voiceOverMix}
+                onCheckedChange={(checked) => autoDj.updateParams({ voiceOverMix: checked })}
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 text-xs">
+              <span className="flex flex-col gap-0.5">
+                <span className="font-medium">Locuciones de centro automáticas</span>
+                <span className="text-[11px] text-muted-foreground">
+                  Inserta sellos cortos en el puente central cuando el ritmo es estable.
+                </span>
+              </span>
+              <Switch
+                checked={autoDj.centerLocucion}
+                onCheckedChange={(checked) => autoDj.updateParams({ centerLocucion: checked })}
+              />
+            </label>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span>Volumen musical bajo locución (Ducking)</span>
+                <span className="font-mono text-muted-foreground tabular-nums">
+                  {Math.round(autoDj.locucionDuck * 100)}%
+                </span>
+              </div>
+              <Slider
+                min={15}
+                max={75}
+                step={1}
+                value={[Math.round(autoDj.locucionDuck * 100)]}
+                onValueChange={(v) => autoDj.updateParams({ locucionDuck: scalarValue(v) / 100 })}
+              />
+            </div>
+          </div>
+
+          <Separator />
+
+          {/* 3. Detector de silencio y relleno */}
+          <div className="flex flex-col gap-2.5">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Detector de Silencio y Relleno
+            </span>
+            <label className="flex items-center justify-between gap-3 text-xs">
+              <span className="flex flex-col gap-0.5">
+                <span className="font-medium">Corte automático de vacíos y colas</span>
+                <span className="text-[11px] text-muted-foreground">
+                  Mide el nivel acústico para que la música nunca se detenga.
+                </span>
+              </span>
+              <Switch
+                checked={autoDj.silenceGuard}
+                onCheckedChange={(checked) => autoDj.updateParams({ silenceGuard: checked })}
+              />
+            </label>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span>Umbral de silencio (rescate inmediato)</span>
+                <span className="font-mono text-muted-foreground tabular-nums">
+                  {autoDj.silenceThresholdDb} dB
+                </span>
+              </div>
+              <Slider
+                min={-42}
+                max={-18}
+                step={1}
+                disabled={!autoDj.silenceGuard}
+                value={[autoDj.silenceThresholdDb]}
+                onValueChange={(v) =>
+                  autoDj.updateParams({ silenceThresholdDb: scalarValue(v) })
+                }
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span>Umbral de relleno / fade-out débil</span>
+                <span className="font-mono text-muted-foreground tabular-nums">
+                  {autoDj.fillerThresholdDb} dB
+                </span>
+              </div>
+              <Slider
+                min={-24}
+                max={-8}
+                step={1}
+                disabled={!autoDj.silenceGuard}
+                value={[autoDj.fillerThresholdDb]}
+                onValueChange={(v) =>
+                  autoDj.updateParams({ fillerThresholdDb: scalarValue(v) })
+                }
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span>Tolerancia máxima de silencio</span>
+                <span className="font-mono text-muted-foreground tabular-nums">
+                  {autoDj.silenceHoldSec.toFixed(1)} s
+                </span>
+              </div>
+              <Slider
+                min={0.4}
+                max={3.0}
+                step={0.1}
+                disabled={!autoDj.silenceGuard}
+                value={[autoDj.silenceHoldSec]}
+                onValueChange={(v) => autoDj.updateParams({ silenceHoldSec: scalarValue(v) })}
+              />
+            </div>
+          </div>
+
+          <Separator />
+
+          {/* 4. Máster y FX */}
+          <div className="flex flex-col gap-2.5">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Máster, EQ y Efectos
+            </span>
+            <label className="flex items-center justify-between gap-3 text-xs">
+              <span className="flex flex-col gap-0.5">
+                <span className="font-medium">Usar todas las opciones del Máster</span>
+                <span className="text-[11px] text-muted-foreground">
+                  Compresor FM, contorno, Trim por energía, EQ 3 bandas, filtros, FX y Loop-Roll.
+                </span>
+              </span>
+              <Switch
+                checked={autoDj.masterDynamics}
+                onCheckedChange={(checked) => autoDj.updateParams({ masterDynamics: checked })}
+              />
+            </label>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span>Intensidad de efectos y barridos</span>
+                <span className="font-mono text-muted-foreground tabular-nums">
+                  {Math.round(autoDj.fxIntensity * 100)}%
+                </span>
+              </div>
+              <Slider
+                min={0}
+                max={100}
+                step={5}
+                disabled={!autoDj.masterDynamics}
+                value={[Math.round(autoDj.fxIntensity * 100)]}
+                onValueChange={(v) => autoDj.updateParams({ fxIntensity: scalarValue(v) / 100 })}
+              />
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter className="sm:justify-between">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="gap-1.5 text-xs"
+            onClick={() => autoDj.resetDefaultParams()}
+          >
+            <RotateCcw className="size-3.5" />
+            Restablecer
+          </Button>
+          <DialogClose render={<Button type="button" size="sm" />}>Listo</DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

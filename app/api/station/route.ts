@@ -1,6 +1,6 @@
 import { stationConfig } from "#radio-runtime";
 import { readPublicDjLive } from "@/lib/dj-session-store";
-import { computeNowPlaying } from "@/lib/radio-schedule";
+import { computeNowPlaying, pickIntroLocucion } from "@/lib/radio-schedule";
 import { json } from "@/lib/radio-server";
 import { storeGetStationPlaylistState } from "@/lib/supabase-store";
 
@@ -41,8 +41,12 @@ export async function GET() {
         /* Preserve streaming when the metadata service is unavailable. */
       }
     }
-    const live = await livePromise;
-    return json({ mode: "stream", stream, title, artist, artwork, live });
+    const [live, playlistState] = await Promise.all([
+      livePromise,
+      storeGetStationPlaylistState().catch(() => null),
+    ]);
+    const intro = playlistState ? pickIntroLocucion(playlistState.tracks) : null;
+    return json({ mode: "stream", stream, title, artist, artwork, intro, live });
   }
 
   try {
@@ -59,12 +63,14 @@ export async function GET() {
         live,
       });
     }
+    const intro = pickIntroLocucion(tracks);
     return json({
       mode: "idle",
       stream: "",
       title: "",
       artist: "",
       artwork: "",
+      intro,
       live,
     });
   } catch (err) {

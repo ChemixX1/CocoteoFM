@@ -46,6 +46,7 @@ export type StationPlaylistNowPlaying = {
   serverNowMs: number;
   endsAtMs: number;
   next: StationTrackPreview | null;
+  intro: StationTrackPreview | null;
   totalMusic: number;
   totalLocuciones: number;
   locucionEvery: number;
@@ -166,6 +167,37 @@ function toPreview(track: StationTrack): StationTrackPreview {
     stream: sanitizeAudioUrl(track.audio_url),
     durationSec: Math.max(1, Math.round(track.duration_sec)),
   };
+}
+
+/**
+ * Selects the short (~4-5s) station ID voiceover from `station_tracks` to greet
+ * listeners when tuning into the live broadcast before crossfading into live audio.
+ */
+export function pickIntroLocucion(tracks: StationTrack[]): StationTrackPreview | null {
+  const candidates = sortTracks(
+    tracks.filter(
+      (t) =>
+        t.active &&
+        t.kind === "locucion" &&
+        Number.isFinite(t.duration_sec) &&
+        t.duration_sec > 0 &&
+        Boolean(sanitizeAudioUrl(t.audio_url)),
+    ),
+  );
+  if (!candidates.length) return null;
+
+  const shortDrops = candidates.filter(
+    (t) => t.duration_sec >= 2 && t.duration_sec <= 7,
+  );
+  const pool = shortDrops.length > 0 ? shortDrops : candidates;
+  const best = [...pool].sort((a, b) => {
+    const da = Math.abs(a.duration_sec - 4.5);
+    const db = Math.abs(b.duration_sec - 4.5);
+    if (da !== db) return da - db;
+    return a.duration_sec - b.duration_sec;
+  })[0];
+
+  return best ? toPreview(best) : null;
 }
 
 function mulberry32(seed: number): () => number {
@@ -291,6 +323,7 @@ export function computeNowPlaying(
         )
       : current;
   const remainingMs = Math.max(250, slotDurationMs - offsetMs);
+  const intro = pickIntroLocucion(active);
 
   return {
     mode: "playlist",
@@ -307,6 +340,7 @@ export function computeNowPlaying(
     serverNowMs: nowMs,
     endsAtMs: nowMs + remainingMs,
     next: nextTrack,
+    intro,
     totalMusic,
     totalLocuciones,
     locucionEvery: Math.max(0, Math.trunc(schedule.locucion_every)),

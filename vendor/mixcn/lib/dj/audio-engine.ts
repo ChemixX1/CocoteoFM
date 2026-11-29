@@ -2,6 +2,15 @@ import { DeckEngine } from "./deck-engine"
 import type { DeckId } from "./types"
 import { getVinylWorkletUrl } from "./vinyl-worklet"
 
+export interface OneShotOptions {
+  offset?: number
+  duration?: number
+  duckLevel?: number
+  attack?: number
+  release?: number
+  signal?: AbortSignal
+}
+
 /**
  * Top-level audio graph: two decks -> master gain -> limiter -> speakers,
  * with parallel taps (all post-limiter, so meters show what you hear)
@@ -26,6 +35,9 @@ export class AudioEngine {
   recordingStartedAt: number | null = null
   private oneShotSource: AudioBufferSourceNode | null = null
   private oneShotGain: GainNode | null = null
+  private readonly voiceHpf: BiquadFilterNode
+  private readonly voicePresence: BiquadFilterNode
+  private readonly meterScratch = new Float32Array(1024)
   activeOneShotId: string | null = null
   activeOneShotMeta: { title: string; artist: string } | null = null
 
@@ -53,6 +65,20 @@ export class AudioEngine {
     this.master = this.ctx.createGain()
     this.master.gain.value = 0.9
     this.musicBus.connect(this.master)
+
+    // Broadcast voiceover chain: trims sub-bass rumble (<85 Hz) and adds gentle
+    // FM vocal presence (~3.2 kHz) so station IDs sit cleanly over club basslines.
+    this.voiceHpf = this.ctx.createBiquadFilter()
+    this.voiceHpf.type = "highpass"
+    this.voiceHpf.frequency.value = 85
+    this.voiceHpf.Q.value = 0.707
+    this.voicePresence = this.ctx.createBiquadFilter()
+    this.voicePresence.type = "peaking"
+    this.voicePresence.frequency.value = 3200
+    this.voicePresence.Q.value = 0.85
+    this.voicePresence.gain.value = 2.2
+    this.voiceHpf.connect(this.voicePresence)
+    this.voicePresence.connect(this.master)
 
     // Safety limiter: hard-knee, high-ratio compression that only bites
     // when both decks stack up near full scale.
@@ -134,18 +160,64 @@ export class AudioEngine {
   private masterSetting = 0.9
   private mixContour = 1
 
+  getMasterSetting(): number {
+    return this.masterSetting
+  }
+
   setMasterVolume(volume: number) {
     this.masterSetting = Math.min(1, Math.max(0, volume))
     this.updateMasterGain()
   }
 
   setMixContour(factor: number) {
-    this.mixContour = factor
+    this.mixContour = Number.isFinite(factor) ? Math.min(1.08, Math.max(0.2, factor)) : 1
     this.updateMasterGain()
   }
 
+  /**
+   * Adapts the Master dynamics processor between manual club limiting,
+   * continuous FM broadcast warmth, and tight dual-deck mix glue.
+   */
+  setMasterDynamics(mode: "standard" | "broadcast" | "mix-glue") {
+    const t = this.ctx.currentTime
+    if (mode === "mix-glue") {
+      this.limiter.threshold.setTargetAtTime(-2.8, t, 0.04)
+      this.limiter.knee.setTargetAtTime(4, t, 0.04)
+      this.limiter.ratio.setTargetAtTime(14, t, 0.04)
+      this.limiter.attack.setTargetAtTime(0.002, t, 0.02)
+      this.limiter.release.setTargetAtTime(0.14, t, 0.05)
+    } else if (mode === "broadcast") {
+      this.limiter.threshold.setTargetAtTime(-2.2, t, 0.05)
+      this.limiter.knee.setTargetAtTime(3, t, 0.05)
+      this.limiter.ratio.setTargetAtTime(12, t, 0.05)
+      this.limiter.attack.setTargetAtTime(0.003, t, 0.03)
+      this.limiter.release.setTargetAtTime(0.18, t, 0.06)
+    } else {
+      this.limiter.threshold.setTargetAtTime(-1.5, t, 0.05)
+      this.limiter.knee.setTargetAtTime(0, t, 0.05)
+      this.limiter.ratio.setTargetAtTime(20, t, 0.05)
+      this.limiter.attack.setTargetAtTime(0.002, t, 0.02)
+      this.limiter.release.setTargetAtTime(0.25, t, 0.06)
+    }
+  }
+
+  /** Zero-allocation RMS read of the post-limiter master output for dead-air detection. */
+  readMasterRms(): number {
+    const buf =
+      this.meterScratch.length === this.masterAnalyser.fftSize
+        ? this.meterScratch
+        : new Float32Array(this.masterAnalyser.fftSize)
+    this.masterAnalyser.getFloatTimeDomainData(buf)
+    let sum = 0
+    for (let i = 0; i < buf.length; i += 2) {
+      const s = buf[i]
+      sum += s * s
+    }
+    return Math.sqrt(sum / (buf.length / 2))
+  }
+
   private updateMasterGain() {
-    this.masterVolume = this.masterSetting * this.mixContour
+    this.masterVolume = Math.min(1, Math.max(0, this.masterSetting * this.mixContour))
     this.master.gain.setTargetAtTime(this.masterVolume ** 2, this.ctx.currentTime, 0.015)
     this.emit()
   }
@@ -165,24 +237,43 @@ export class AudioEngine {
     buffer: AudioBuffer,
     gain = 1,
     meta?: { title: string; artist: string },
-    duckMusic = true
+    duckMusic = true,
+    options: OneShotOptions = {}
   ) {
     await this.resume()
+    options.signal?.throwIfAborted()
     this.stopOneShot()
     const source = this.ctx.createBufferSource()
     source.buffer = buffer
     const gainNode = this.ctx.createGain()
-    gainNode.gain.value = Math.min(1.5, Math.max(0.1, gain || 1))
+    const now = this.ctx.currentTime
+    const offset = Math.min(buffer.duration, Math.max(0, options.offset ?? 0))
+    const duration = Math.min(buffer.duration - offset, options.duration ?? buffer.duration)
+    if (duration <= 0) return
+    const level = Math.min(1.5, Math.max(0.1, gain || 1))
+    const attack = Math.min(duration / 4, Math.max(0.01, options.attack ?? 0.025))
+    const release = Math.min(duration / 4, Math.max(0.02, options.release ?? 0.1))
+    gainNode.gain.setValueAtTime(0, now)
+    gainNode.gain.linearRampToValueAtTime(level, now + attack)
+    gainNode.gain.setValueAtTime(level, now + duration - release)
+    gainNode.gain.linearRampToValueAtTime(0, now + duration)
     source.connect(gainNode)
-    gainNode.connect(this.master)
+    gainNode.connect(this.voiceHpf)
     if (duckMusic) {
-      this.musicBus.gain.setTargetAtTime(0.35, this.ctx.currentTime, 0.08)
+      this.musicBus.gain.cancelScheduledValues(now)
+      this.musicBus.gain.setTargetAtTime(Math.min(1, Math.max(0.08, options.duckLevel ?? 0.35)), now, 0.06)
+      // Audio-clock recovery also works when the browser throttles UI timers.
+      this.musicBus.gain.setTargetAtTime(1, now + duration - release, 0.18)
     }
     this.oneShotSource = source
     this.oneShotGain = gainNode
     this.activeOneShotId = id
     this.activeOneShotMeta = meta ?? null
+    const abort = () => { if (this.oneShotSource === source) this.stopOneShot() }
+    options.signal?.addEventListener("abort", abort, { once: true })
     source.onended = () => {
+      options.signal?.removeEventListener("abort", abort)
+      source.disconnect()
       if (this.oneShotSource === source) {
         this.oneShotSource = null
         this.oneShotGain?.disconnect()
@@ -193,7 +284,7 @@ export class AudioEngine {
         this.emit()
       }
     }
-    source.start()
+    source.start(now, offset, duration)
     this.emit()
   }
 
@@ -202,7 +293,6 @@ export class AudioEngine {
       const src = this.oneShotSource
       this.oneShotSource = null
       try {
-        src.onended = null
         src.stop()
         src.disconnect()
       } catch {
@@ -213,6 +303,7 @@ export class AudioEngine {
       this.oneShotGain.disconnect()
       this.oneShotGain = null
     }
+    this.musicBus.gain.cancelScheduledValues(this.ctx.currentTime)
     this.musicBus.gain.setTargetAtTime(1, this.ctx.currentTime, 0.08)
     if (this.activeOneShotId !== null || this.activeOneShotMeta !== null) {
       this.activeOneShotId = null

@@ -39,8 +39,14 @@ export function useDjAudio(id:string | null, context:RefObject<AudioContext | nu
   const level = useRef(volume);
   useEffect(() => {
     level.current = volume;
-    if (gain.current) gain.current.gain.value = volume;
-  }, [volume]);
+    const node = gain.current;
+    const ctx = context.current;
+    if (node && ctx) {
+      node.gain.setTargetAtTime(volume, ctx.currentTime, 0.04);
+    } else if (node) {
+      node.gain.value = volume;
+    }
+  }, [volume, context]);
   useEffect(() => {
     if (!id) return;
     let closed = false;
