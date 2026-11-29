@@ -2785,7 +2785,8 @@ button.p1-nav-toggle:focus-visible {
     justify-self: center;
     margin-block-start: 4px;
     max-width: 390px;
-    height: clamp(440px, 60svh, 510px);
+    height: 520px;
+    height: clamp(490px, 66svh, 560px);
   }
   .profile-section {
     justify-content: flex-start;
